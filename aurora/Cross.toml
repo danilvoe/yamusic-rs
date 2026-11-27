@@ -9,6 +9,15 @@ pre-build = [
     "apt-get update && apt-get install -y --no-install-recommends build-essential clang pkg-config g++-aarch64-linux-gnu",
 ]
 
+# cross по умолчанию не пробрасывает окружение и не монтирует sysroot Aurora.
+# build.sh выставляет PKG_CONFIG_SYSROOT_DIR/PKG_CONFIG_PATH, а volumes монтирует
+# каталог sysroot в контейнер по тому же пути.
+[target.aarch64-unknown-linux-gnu.env]
+passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR"]
+# Корень репозитория нужен, потому что aurora/ подключает ../src через #[path],
+# а cross монтирует только сам крейт.
+volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
+
 [target.x86_64-unknown-linux-gnu]
 image = "ubuntu:24.04"
 pre-build = [

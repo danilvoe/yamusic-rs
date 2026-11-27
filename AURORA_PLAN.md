@@ -218,6 +218,14 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
    В эмуляторе нет браузера, поэтому интент возвращает `Operation failed`;
    резервные `xdg-open`/`gio` дают EACCES из-за `--private-bin`. Проверка
    открытия ссылки — на устройстве.
+8. aarch64: cross-сборка заработала. mersdk runtime-target не годится для
+   линковки (нет `crt1.o`/`libc_nonshared.a`), поэтому `build.sh` берёт build-
+   target из Platform SDK. Cross-контейнеру пробрасываются sysroot и корень
+   репозитория (`../src` через `#[path]`), а в `.cross/<arch>` создаётся
+   `alsa.pc` с `-l:libasound.so.2`. Для fontconfig/freetype добавлен
+   `--allow-shlib-undefined`: их `Libs.private` pkg-config без `--static` не
+   отдаёт. Бинарник требует glibc ≤ 2.35 (на устройстве 2.38), RPM подписан и
+   прошёл валидатор.
 
 Открытые вопросы: бенчмарк рендерера (0.5), открытие ссылки и сеть/rustls на
 устройстве (0.9), поведение audioresource/keepalive на реальном телефоне,
@@ -318,6 +326,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | ALSA не играет в Sailjail | Снят | Высокое | в образе нет `libasound_module_pcm_pulse.so`; `aurora/src/output.rs` говорит с PulseAudio через `libpulse-simple`, общий `player.rs` не менялся |
 | Нет управления на локскрине/фокусе | Снят | Среднее | MPRIS проверен на эмуляторе; `libaudioresource` + `libkeepalive` подключены, поведение звонка/экрана проверить на устройстве |
 | `xdg-dbus-proxy` рвёт zbus | Уже случилось | Блокировал MPRIS | zbus пайплайнит `NEGOTIATE_UNIX_FD`+`BEGIN`; включаем `FLATPAK_ID`, чтобы он отправлял команды по одной. Проверено на эмуляторе |
+| cross-сборка aarch64 | Снят | Высокое | build-target Platform SDK вместо runtime-target; sysroot и корень репозитория монтируются в контейнер; `alsa.pc`-шим и `--allow-shlib-undefined` |
 | Производительность software-рендера на ARM | Средняя | Среднее | «Лёгкий» режим, бюджеты кэшей, `skia-software`/`skia-opengl` запасом |
 | DPI/масштаб | Средняя | Среднее | не хардкодить `SLINT_SCALE_FACTOR=2.0`; scale из композитора + эвристика. Сейчас: x86_64-эмулятор → 2, aarch64 → композитор; проверить на устройстве |
 | Несовместимый rpmbuild/подпись | Уже случилось | Блокирует установку | PSDK rpmbuild + `rpmsign-external` с gost-движком; `rpm-validator` проходит |

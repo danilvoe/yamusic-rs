@@ -22,6 +22,11 @@ fn main() {
     }
 
     println!("cargo:rustc-link-arg=--sysroot={}", sysroot.display());
+    // fontconfig/freetype в sysroot ссылаются на libpng/bz2/expat/uuid, но
+    // pkg-config без --static не отдаёт Libs.private. Для shared-библиотек
+    // символы разрешит загрузчик, поэтому линкеру достаточно не считать их
+    // ошибкой (Ubuntu-кросс-ld строже нативного).
+    println!("cargo:rustc-link-arg=-Wl,--allow-shlib-undefined");
     for dir in ["usr/lib", "usr/lib64", "lib", "lib64"] {
         let dir = sysroot.join(dir);
         if dir.is_dir() {

@@ -32,7 +32,21 @@ case "$ARCH" in
 esac
 
 SDK_VERSION="${AURORA_SDK_VERSION:-5.2.0.180}"
-SYSROOT="${AURORA_SYSROOT:-$HOME/AuroraOS/mersdk/targets/AuroraOS-$SDK_VERSION-$ARCH.default}"
+if [ -n "${AURORA_SYSROOT:-}" ]; then
+    SYSROOT="$AURORA_SYSROOT"
+else
+    # В mersdk-target лежит только runtime: нет crt1.o и libc_nonshared.a,
+    # поэтому линковка с --sysroot падает. В Platform SDK есть полный
+    # build-target, его и берём для cross; mersdk остаётся запасным.
+    SYSROOT=""
+    for candidate in "$HOME"/AuroraPlatformSDK/targets/AuroraOS-*-base-"$ARCH".default \
+                     "$HOME/AuroraOS/mersdk/targets/AuroraOS-$SDK_VERSION-$ARCH.default"; do
+        if [ -d "$candidate" ]; then
+            SYSROOT="$candidate"
+            break
+        fi
+    done
+fi
 PKG="${ROOT}/../packaging"
 CROSS="${AURORA_CROSS:-0}"
 
@@ -52,8 +66,26 @@ else
         exit 1
     }
     echo "==> cross build ($TARGET, sysroot $SYSROOT)"
+    # В sysroot Авроры есть libasound.so.2, но нет dev-симлинка и alsa.pc,
+    # а cpal (зависимость rodio) на Linux всегда ищет ALSA через pkg-config.
+    # Готовим минимальный shim: реальный код ALSA на Авроре не используется,
+    # звук идёт через PulseAudio, но ссылка при линковке нужна.
+    CROSS_PC="${ROOT}/.cross/${ARCH}"
+    mkdir -p "${CROSS_PC}/pkgconfig"
+    cat > "${CROSS_PC}/pkgconfig/alsa.pc" <<EOF
+prefix=/usr
+libdir=/usr/lib
+includedir=/usr/include
+Name: alsa
+Description: ALSA library from the Aurora sysroot
+Version: 1.2.13
+Libs: -L\${libdir} -l:libasound.so.2
+Cflags: -I\${includedir}
+EOF
+    AURORA_REPO_ROOT="$(dirname "$ROOT")"
+    export AURORA_REPO_ROOT
     PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
-    PKG_CONFIG_PATH="$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/lib64/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
+    PKG_CONFIG_PATH="${CROSS_PC}/pkgconfig:$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/lib64/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
     cross build --release --target "$TARGET"
 fi
 

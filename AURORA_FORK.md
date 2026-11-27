@@ -75,3 +75,8 @@
   Поэтому `SLINT_SCALE_FACTOR=2` включается для x86_64-сборки (эмулятор);
   на целевом aarch64 остаётся scale от композитора. Это временная эвристика,
   отмечена в README и плане.
+- aarch64 собирается через `cross` против build-target из Platform SDK, а не
+  против runtime-target из `~/AuroraOS/mersdk`: в последнем нет `crt1.o` и
+  `libc_nonshared.a`. В контейнер монтируются sysroot и корень репозитория;
+  `.cross/<arch>/pkgconfig/alsa.pc` закрывает отсутствие ALSA-dev в sysroot.
+  Бинарник требует glibc ≤ 2.35, на устройстве 2.38.

@@ -13,7 +13,11 @@ MPRIS и системные ресурсы Авроры подключены; в
 
 - Rust 1.92+ (проверено на 1.95).
 - Aurora SDK: `~/AuroraOS` (target `AuroraOS-5.2.0.180`).
-- Для aarch64: `cross` и sysroot Aurora.
+- Для aarch64: `cross` (`cargo install cross --locked`) и **build-target** из
+  Platform SDK `~/AuroraPlatformSDK/targets/AuroraOS-*-base-aarch64.default`.
+  Runtime-target из `~/AuroraOS/mersdk/targets` для линковки не годится: в нём
+  нет `crt1.o` и `libc_nonshared.a`. `build.sh` берёт PSDK-таргет сам, если он
+  есть; переопределяется через `AURORA_SYSROOT`.
 - Для подписи/валидации: ключ и сертификат `regular_key.pem`/`regular_cert.pem`
   (по умолчанию в `~/AuroraProject`), `rpmsign-external` и `rpm-validator` из
   Platform SDK.
@@ -50,6 +54,11 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
 по умолчанию — `~/AuroraProject/regular_key.pem` и `regular_cert.pem`,
 переопределяются через `AURORA_KEY`/`AURORA_CERT`.
 
+`cross` монтирует в контейнер sysroot и корень репозитория (иначе не виден
+общий `../src`). В sysroot Авроры нет `alsa.pc` и dev-симлинка `libasound.so`,
+а cpal всегда ищет ALSA: `build.sh` создаёт `.cross/<arch>/pkgconfig/alsa.pc`
+с `-l:libasound.so.2`. Звук на Авроре всё равно идёт через PulseAudio.
+
 ## Проверено на эмуляторе
 
 - `sfdk emulator start` (обычный, не `--headless`) — AuroraOS-5.2.0.180 x86_64.
@@ -63,6 +72,8 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
   `pactl list sink-inputs`.
 - MPRIS: `org.mpris.MediaPlayer2.yamusic_rs` на сессионной шине отвечает на
   `dbus-send` (Identity, DesktopEntry, PlaybackStatus, Volume, PlayPause).
+- aarch64: `./build.sh aarch64` собирает бинарник через cross, RPM подписан и
+  проходит `rpm-validator`; требуется 2.35, на устройстве glibc 2.38.
 - RPM подписан, `rpm-validator -p regular` проходит, пакет ставится через APM
   и запускается под `firejail`.
 
