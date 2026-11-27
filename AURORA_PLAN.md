@@ -266,6 +266,30 @@ audioresource/keepalive, MPRIS и звук на реальном телефон�
 Следующее на устройстве: MPRIS/звук, звонок и keepalive, `open_url`,
 сеть/rustls.
 
+### Журнал (2026-11-27, повторный запуск с лончера)
+
+Симптом: запуск с иконки → splash → живая обложка, `State: Inactive`;
+повторный тап — чёрный экран (окно поднимается, но не перерисовывается).
+
+- Минимальный Slint/winit + `renderer-software` с desktop из официального
+  шаблона (`silica-qt5`, без `Permissions`) воспроизводит то же самое:
+  splash → обложка. Значит дело не в коде Яндекс Музыки и не в permissions.
+- Qt-приложение (Настройки) открывается и из иконки, и из обложки — разница
+  в оконной интеграции Qt.
+- В журнале: `Minimizing is not supported on wl-shell. Consider using
+  xdg-shell instead.`; `InvokeIntent Start` уходит, но наш
+  `IntentHandler1.HandleIntent` не вызывается, RM отвечает
+  `ApplicationAlreadyRunning`.
+- Проверены и не помогли: Wayland `app_id`, `Intents=Start`,
+  `X-Nemo-Application-Type=no-invoker`, `set_maximized`, отключение
+  frame callback в winit. Runtime `set_fullscreen` на wl_shell игнорируется.
+- Официальный шаблон (`auroraos-rs/slint-aurora-template`) использует
+  `renderer-skia` + glutin (`lmaxyz/glutin`), а не `renderer-software`.
+  Это единственное существенное оставшееся отличие; нужна Skia-сборка.
+- Обходной путь для проверки UI: `runtime-manager-tool Control start
+  ru.lifeteo.yamusicrs` открывает окно на весь экран. Лончерный путь на
+  Aurora 5.2.2 с wl_shell/software сломан.
+
 ### Фаза 2 — MVP (4–6 недель)
 
 - Перенос `android/ui` + обвязки (`lib.rs`, `pages/profile/now/mood/home/download/blob`).

@@ -13,6 +13,9 @@ Permissions=Internet;Audio;UserDirs;Music;Pictures
 OrganizationName=ru.lifeteo
 ApplicationName=yamusicrs
 ExecDBus=/usr/bin/ru.lifeteo.yamusicrs
+# Обработчик Start: по повторному тапу иконки RM шлёт интент уже запущенному
+# экземпляру, и приложение поднимает окно вместо ApplicationAlreadyRunning.
+Intents=Start
 
 [X-Aurora-Application]
 Orientation=Portrait

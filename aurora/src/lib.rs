@@ -66,6 +66,7 @@ mod tags;
 #[allow(dead_code)]
 mod ynison;
 
+mod intents;
 #[allow(dead_code)]
 mod media;
 mod output;
@@ -97,6 +98,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         Ok(()) => log(format!("aurora: app_id={app_id}")),
         Err(err) => log(format!("aurora: app_id {app_id}: {err}")),
     }
+    intents::start(app_id.clone());
     ui.set_logged_in(true);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // На реальном устройстве окно рисуется под системным статус-баром.
@@ -154,10 +156,23 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let player = player.clone();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
             let Some(ui) = weak.upgrade() else { return };
-            // На Авроре первый show иногда не доходит до композитора: окно
-            // создаётся, но кадр не отправляется, и висит splash до таймаута.
-            // Первые секунды подталкиваем redraw; дальше хватает изменений UI.
-            if ticks < 30 {
+            // Повторный тап по иконке: RuntimeManager присылает Start уже
+            // работающему экземпляру. hide/show заставляет композитор заново
+            // показать окно; без этого оно остаётся свёрнутым или чёрным.
+            if intents::take_restart() {
+                log("интенты: Start — поднимаю окно");
+                let _ = ui.show();
+                ui.window().set_fullscreen(true);
+                ui.window().request_redraw();
+            }
+            if ticks == 10 {
+                intents::arm();
+            }
+            // На Авроре первый show иногда не доходит до композитора, а после
+            // сворачивания и повторного открытия окно поднимается без
+            // перерисовки. Первые 9 секунд толкаем redraw часто, дальше —
+            // примерно раз в секунду, чтобы вернувшееся окно получило кадр.
+            if ticks < 30 || ticks % 3 == 0 {
                 ui.window().request_redraw();
             }
             ticks += 1;
