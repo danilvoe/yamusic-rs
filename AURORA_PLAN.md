@@ -120,7 +120,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | 0.2 | Проверить глобалы Wayland: `wayland-info` (`wl_shell` vs `xdg_wm_base`); какой shell-плагин грузят Qt-приложения (`grep wayland-shell-integration /proc/*/maps`) | зафиксирован факт, обновлён план | ✅ `wl_shell` v1 есть, `xdg_wm_base` нет; `wl_seat` v4 (pointer/keyboard/touch), `zwp_text_input_manager_v2`, `qt_surface_extension`, output 720×1600 scale 1. |
 | 0.3 | Минимальный Slint-проект: (а) стоковый winit, (б) `lmaxyz/winit` rev, `renderer-software` | окно, touch, DPI, ориентация | ✅ Форк winit + software: полноэкранное окно, touch, DPI-эвристика для эмулятора. Стоковый winit не подходит из-за отсутствия `xdg_wm_base`. |
 | 0.4 | Текстовое поле: Maliit (как в форке) | клавиатура появляется, resize корректный | ✅ Поле поиска получает фокус, Maliit появляется, окно перестраивается 1600 → 1129 px. |
-| 0.5 | Бенчмарк: software vs `skia-software` на 720×1280 (FPS, CPU, память) | выбран рендерер по умолчанию | ⏳ Не проведён; сейчас software на 720×1600. |
+| 0.5 | Бенчмарк: software vs `skia-software` на 720×1280 (FPS, CPU, память) | выбран рендерер по умолчанию | ⏳ Отложен до фазы 2: в скелете нет анимаций и реального контента, `visual-fps` нечего мерить. Стартовый выбор — `renderer-software`; сравнение со `skia-software` требует кросс-сборки Skia и делается на экране плеера. |
 | 0.6 | Аудио: cpal/ALSA→Pulse; затем при необходимости `libpulse-simple` | стабильное воспроизведение | ✅ В образе нет `libasound_module_pcm_pulse.so`, поэтому `aurora/src/output.rs` говорит с PulseAudio напрямую через `libpulse-simple` (dlopen). Тестовый тон 440 Гц отыграл, поток виден в `pactl list sink-inputs`. Реальный трек — после входа (фаза 2). |
 | 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ✅ Обе библиотеки подключены через dlopen (`media.rs`): audioresource_init/acquire/release и displaykeepalive + прокрутка GLib-контекста в потоке media. На эмуляторе загружаются без ошибок; звонок и гашение экрана проверяются на устройстве. |
 | 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ✅ Общий `src/mpris.rs` поднимает `org.mpris.MediaPlayer2.yamusic_rs`: свойства Identity/DesktopEntry/PlaybackStatus/Metadata/Position/Volume, методы Play/Pause/PlayPause/Next/Previous/Seek/SetPosition, сигналы. Проверено `dbus-send` на эмуляторе. |
@@ -227,9 +227,10 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
    отдаёт. Бинарник требует glibc ≤ 2.35 (на устройстве 2.38), RPM подписан и
    прошёл валидатор.
 
-Открытые вопросы: бенчмарк рендерера (0.5), открытие ссылки и сеть/rustls на
-устройстве (0.9), поведение audioresource/keepalive на реальном телефоне,
-первый прогон CI.
+Открытые вопросы: бенчмарк рендерера (0.5, отложен до появления экрана
+плеера), открытие ссылки и сеть/rustls на устройстве (0.9), поведение
+audioresource/keepalive на реальном телефоне. CI `aurora-check` на GitHub
+(check/clippy/test) — зелёный.
 
 ### Фаза 2 — MVP (4–6 недель)
 
