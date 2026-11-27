@@ -1,0 +1,308 @@
+# План: клиент Яндекс Музыки RS для ОС Аврора (форк + попытка апстрима)
+
+Документ описывает реализацию порта в этом форке (`danilvoe/yamusic-rs`) и параллельную,
+неблокирующую попытку отправить изменения в апстрим (`SpolzerMod/yamusic-rs`).
+Исходное состояние: `main` = `bb98fa9` (1.1.9), совпадает с апстримом.
+
+Главное правило: **работа над портом идёт независимо от апстрима.** Отказ мейнтейнера
+не меняет ни архитектуру, ни сроки. В апстрим уходят только те изменения, которые
+полезны без порта или почти не увеличивают его стоимость.
+
+---
+
+## 1. Цели и ограничения
+
+### Цели
+
+1. Рабочий клиент под ОС Аврора 5.x (сначала aarch64, эмулятор x86_64 для разработки).
+2. Общий код ядра (`src/api.rs`, `src/player.rs`, `src/stream.rs`, `src/client.rs`,
+   `src/ynison.rs`, `src/assets.rs`…) не дублируется — подключается через `#[path]`,
+   как в `android/`.
+3. Мобильный UI на базе `android/ui` (портрет, touch), без десктопного хрома.
+4. Установка подписанным RPM, прохождение `rpm-validator`.
+5. Публикация форка с регулярными сборками и исходниками (GPL-3.0-only).
+
+### Ограничения / не-цели
+
+- Не править корневой `Cargo.toml` / `Cargo.lock` под Аврору: форк `winit` несовместим
+  с десктопным Wayland и не должен попадать в Windows/Linux/Android-сборки и их
+  воспроизводимые релизы.
+- Не тащить Skia и `glutin` без необходимости: старт с `renderer-software`.
+- Не пытаться собирать RPM в публичном GitHub CI: Aurora SDK не распространяется.
+- Не делать Qt/QML-фронтенд и не полагаться на «Авроид»/Android-runtime.
+- Не блокировать релизы форка ожиданием ревью апстрима.
+
+### Ключевые факты из исследования
+
+| Область | Факт | Следствие |
+|---|---|---|
+| Slint на Авроре | `auroraos-rs/slint-aurora-template` и `aurora_slint_demo` — рабочие примеры (Slint 1.14/1.15, Skia) | порт не «с нуля», есть рецепты сборки и упаковки |
+| Rust-пример | `/home/lifeteo/AuroraProject/aurora-rs` (keygenqt): `cross` + sysroot, `softbuffer`, `libappdir`, D-Bus, PSDK | готовый скелет для `sys.rs` и скриптов |
+| Wayland (проверено) | `wl_shell` v1 есть, `xdg_wm_base` нет; `wl_seat` v4 (pointer/keyboard/touch); `zwp_text_input_manager_v2`; `qt_surface_extension`; output 720×1600 scale 1 при EGLFS scale 2 | нужен `lmaxyz/winit` ветка `aurora` (0.30.12); DPI на эмуляторе требует поправки |
+| IME | Maliit 0.99.1, клавиатура через D-Bus; в форке `winit` стандартный `zwp_text_input_v3` отключён | без `maliit` не будет клавиатуры для поиска/входа |
+| Рендер | upstream: `skia-software` (CPU, softbuffer). Software-рендерер Slint поддерживается winit-бэкендом; `draw_box_shadow` — заглушка | старт: `renderer-software`, без Skia и без форка `glutin` |
+| Звук | `rodio` 0.20.1 жёстко зависит от `cpal`/ALSA; `libasound` нет в allowed-списке Авроры, но на устройстве есть; документация: ALSA-программы идут в PulseAudio | MVP: cpal→ALSA→Pulse, `__requires_exclude`; запасной путь — `libpulse` |
+| Выход звука | `Output::sink()` = `Sink::new_idle()` + `mixer.add(queue)`, Sink не привязан к потоку cpal | Pulse-бэкенд пишется без правок `player.rs` (~200 строк) |
+| Токен | `config.rs` при `seal() == None` пишет токен открытым текстом с правами 0600 | достаточно своего `secret.rs`, возвращающего `None` |
+| MPRIS | разрешение `Audio` включает управление аудио на экране блокировки; BlueZ-доки упоминают MPRIS 2.2 | проверить `src/mpris.rs` на устройстве |
+| Фокус/фон | `libaudioresource.so.1` и `libkeepalive-glib.so.1` разрешены; Godot использует `libaudioresource` | FFI для паузы на звонок и игры при погашенном экране |
+| Пакет | обратная доменная нотация, `[X-Application]`, иконки 86/108/128/172, `manifest.json`, подпись, валидатор | готовые spec/desktop у template и `aurora-rs` |
+| Сборка RPM | хостовый `rpmbuild` ALT 4.0.4 пишет заголовок, который rpm 4.16 из PSDK и устройство не читают; `rpmsign-external` требует gost-движок из PSDK | `build.sh` использует PSDK rpmbuild/подпись/валидатор с `LD_LIBRARY_PATH` |
+| Окружение | `~/AuroraOS`, target `AuroraOS-5.2.0.180` (x86_64/aarch64/armv7hl), эмулятор, `regular_key.pem`/`regular_cert.pem` в `~/AuroraProject`, Platform SDK в `~/AuroraPlatformSDK` | всё для сборки и подписи есть |
+| Эмулятор | `sfdk emulator start --headless` падает на `egl: not available`; обычный `sfdk emulator start` работает, SSH/QMP — через `audb` | headless оставлен как отдельная задача; для spike хватает обычного запуска |
+| Масштаб | Wayland output 720×1600 scale 1, но EGLFS scale 2; в песочнице нет hostname/DMI, файл `QT_QPA_EGLFS_SCALE` не виден | `SLINT_SCALE_FACTOR=2` для x86_64 (эмулятор); на aarch64 — scale композитора |
+
+---
+
+## 2. Архитектура
+
+Новый каталог `aurora/` — отдельный крейт по образцу `android/`:
+
+```
+aurora/
+  Cargo.toml            # slint 1.18: backend-winit-wayland, renderer-software,
+                        #   unstable-fontique-011, unstable-winit-030, compat-1-2, std
+                        # [patch.crates-io] winit = { git = "…/lmaxyz/winit", rev = "<sha>" }
+  Cargo.lock            # свой, с зафиксированным rev
+  build.rs              # slint-build + bindgen для libaudioresource/libappdir (если нужно)
+  Cross.toml / Dockerfile.aarch64 / build.sh / .cargo/config.toml
+  src/
+    lib.rs              # #[path] на общий src/ (см. ниже)
+    main.rs             # BackendSelector: winit + software; fullscreen; app_id
+    sys.rs              # пути (XDG + libappdir), open_url, share, hostname, clipboard,
+                        #   один экземпляр (Unix-сокет), без zenity/kdialog
+    secret.rs           # seal/open/forget = None → токен в config.json (0600)
+    output.rs           # API как у src/output.rs; сначала cpal/ALSA, затем Pulse
+    media.rs            # MPRIS + libaudioresource + libkeepalive
+    pages.rs / profile.rs / now.rs / mood.rs / home.rs / download.rs / blob.rs
+    wave.rs             # фон волны без GL (градиенты вместо wave_gl)
+  ui/                   # из android/ui, без Android-специфики
+  rpm/
+    <org>.yamusicrs.spec
+    applications/<org>.yamusicrs.desktop
+    icons/{86x86,108x108,128x128,172x172}/<org>.yamusicrs.png
+    manifest.json
+    lib/                # при необходимости: libfreetype.so.6, libxkbcommon.so.0
+```
+
+Общий код через `#[path = "../../src/…"]`: `ahead, api, assets, auth, client, config,
+eq, fade, flac, history, images, landing, net, player, save, stream, tags, ynison,
+mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включается. `discord.rs`, `tray.rs`,
+`smtc.rs` не включаются.
+
+Модули, заменяемые локально: `sys`, `secret`, `output`, `media` (вместо Android `media.rs`),
+`original` → не нужен (шрифты/иконки из `assets.rs` с music.yandex.ru), `vector` → не нужен,
+`wave_gl` → `wave.rs`, `download` → свой (без DownloadManager).
+
+Имя пакета: `ru.lifeteo.yamusicrs` (либо `io.github.spolzermod.yamusicrs` при апстриме).
+`ApplicationName` без дефиса, бинарь — `yamusic-rs`, `Exec=/usr/bin/ru.lifeteo.yamusicrs`.
+Разрешения в `.desktop`: `Internet;Audio;UserDirs;Music;Pictures` (+`DeviceInfo`, если
+используем модель устройства в имени устройства Яндекса).
+
+Сборка: `cross build --release --target aarch64-unknown-linux-gnu` (или
+`x86_64-unknown-linux-gnu` для эмулятора) + упаковка через `mb2`/`sfdk` + `rpmsign-external`
++ `rpm-validator -p regular`. Для компиляции `rodio/cpal` нужен `alsa-lib-devel` в
+окружении сборки; линковка с `--as-needed`, в spec — `__requires_exclude` для
+`libasound`/`libxkbcommon`, при необходимости бандлинг в `%{_datadir}/%{name}/lib` с
+`rpath=$ORIGIN/../share/<pkg>/lib` (как у `aurora-rs` и шаблона).
+
+---
+
+## 3. Этапы и критерии готовности
+
+### Фаза 0 — Spike (1–2 недели)
+
+Цель: ответить на все неизвестные до начала полноценного UI.
+
+| # | Задача | Результат | Статус |
+|---|---|---|---|
+| 0.1 | Запустить эмулятор (разобраться с `kvm`/`render`/`egl`) или подключить устройство | эмулятор/устройство доступно по SSH | ✅ Обычный `sfdk emulator start` работает; `--headless` падает на `egl: not available`. SSH/QMP — через `audb`. |
+| 0.2 | Проверить глобалы Wayland: `wayland-info` (`wl_shell` vs `xdg_wm_base`); какой shell-плагин грузят Qt-приложения (`grep wayland-shell-integration /proc/*/maps`) | зафиксирован факт, обновлён план | ✅ `wl_shell` v1 есть, `xdg_wm_base` нет; `wl_seat` v4 (pointer/keyboard/touch), `zwp_text_input_manager_v2`, `qt_surface_extension`, output 720×1600 scale 1. |
+| 0.3 | Минимальный Slint-проект: (а) стоковый winit, (б) `lmaxyz/winit` rev, `renderer-software` | окно, touch, DPI, ориентация | ✅ Форк winit + software: полноэкранное окно, touch, DPI-эвристика для эмулятора. Стоковый winit не подходит из-за отсутствия `xdg_wm_base`. |
+| 0.4 | Текстовое поле: Maliit (как в форке) | клавиатура появляется, resize корректный | ✅ Поле поиска получает фокус, Maliit появляется, окно перестраивается 1600 → 1129 px. |
+| 0.5 | Бенчмарк: software vs `skia-software` на 720×1280 (FPS, CPU, память) | выбран рендерер по умолчанию | ⏳ Не проведён; сейчас software на 720×1600. |
+| 0.6 | Аудио: cpal/ALSA→Pulse; затем при необходимости `libpulse-simple` | стабильное воспроизведение | ⏳ Не подключено: `aurora/src/output.rs` пока общий cpal/ALSA, плеер в скелете не запускается. |
+| 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ⏳ Не начато. |
+| 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ⏳ Не начато: `media.rs` — заглушка. |
+| 0.9 | `open_url` (ya.ru/device), сеть/rustls в Sailjail, шрифты `assets.rs` + fontique (кириллица) | вход и шрифты работают | ⏳ Шрифты и кириллица работают. `xdg-open`/`gio` не стартуют из Sailjail (`--private-bin`), в образе эмулятора нет браузера; нужен D-Bus-вызов (0.9). Сеть/rustls не проверены. |
+| 0.10 | Минимальный RPM: spec, desktop, иконки, manifest, подпись, `rpm-validator` | пакет ставится и запускается | ✅ RPM собран через PSDK rpmbuild, подписан regular-ключом, `rpm-validator -p regular` пройден, установлен и запущен на эмуляторе. |
+
+**DoD:** на эмуляторе работает окно Slint с текстовым полем и Maliit, играет тестовый
+трек, пакет проходит валидатор. По итогам обновляются разделы 2 и 6 (риски).
+
+Итог фазы 0 на 2026-11-27: окно, touch, Maliit, RPM и валидатор — работают.
+Остались звук (0.6), бенчмарк (0.5), MPRIS/audioresource (0.7–0.8) и проверка
+сети/open_url на устройстве (0.9).
+
+### Фаза 1 — Скелет порта (1–2 недели)
+
+- [x] `aurora/Cargo.toml` + lock (pin rev форка), `build.rs`, `main.rs`, `sys.rs`, `secret.rs`,
+  `output.rs`, `media.rs` (заглушки по API).
+- [x] Скрипты `build.sh` (cross → RPM → подпись → установка → запуск), `Cross.toml`,
+  `.cargo/config.toml` (rpath, `--as-needed`, `--export-dynamic`).
+- [x] `aurora/README.md`: сборка, таргеты, ограничения, структура, лицензии сторонних
+  артефактов (`lmaxyz/winit` Apache/MIT, шаблон Apache-2.0).
+- [x] `aurora/rpm/` — полноценная упаковка из фазы 0.
+- [x] CI (в форке): job `aurora-check` на Ubuntu — только `cargo check`/`clippy` для `aurora/`
+  (без PSDK, без запуска). Это же будет предложено в апстрим. Workflow добавлен;
+  первый прогон на GitHub ещё не выполнен.
+- [x] Скелет UI: окно, нижняя навигация, мини-плеер, пустые страницы.
+
+**DoD:** `cargo clippy` проходит локально и в CI форка, RPM ставится, показывает скелет.
+
+Локально на 2026-11-27: `cargo clippy --all-targets -- -D warnings` и
+`cargo test` проходят; RPM подписан, валидатор пройден, пакет установлен и
+показывает скелет на эмуляторе. Прогон `aurora-check` в GitHub Actions —
+следующий шаг после push ветки.
+
+### Журнал выполнения (2026-11-27)
+
+Сделано в этой итерации:
+
+1. Ветка `aurora`, `AURORA_FORK.md`, отдельное рабочее пространство `aurora/`.
+2. Эмулятор: `sfdk emulator start` (без `--headless`) поднял
+   AuroraOS-5.2.0.180; `wayland-info` показал `wl_shell` v1, отсутствие
+   `xdg_wm_base`, `wl_seat` v4 с touch, `zwp_text_input_manager_v2`,
+   `qt_surface_extension`, output 720×1600 scale 1.
+3. Скелет: Slint 1.18 + `lmaxyz/winit` rev `897ac8d` + `renderer-software`,
+   общий `src/` через `#[path]`, локальные `sys`/`secret`/`output`/`media`,
+   экран с навигацией и мини-плеером, поле поиска.
+4. Maliit: клавиатура появляется по фокусу, окно перестраивается (1600 → 1129).
+5. RPM: хостевый rpmbuild ALT 4.0.4 оказался несовместим с rpm 4.16 из PSDK;
+   `build.sh` переведён на PSDK rpmbuild + `rpmsign-external` + `rpm-validator`.
+   Пакет подписан regular-ключом, валидатор пройден, установлен через APM/audb,
+   запускается под firejail.
+6. Масштаб: в песочнице недоступны hostname/DMI, Wayland отдаёт scale 1 при
+   EGLFS scale 2. Для x86_64-сборки (эмулятор) включается
+   `SLINT_SCALE_FACTOR=2`; на aarch64 — scale композитора.
+7. CI: добавлен `.github/workflows/aurora-check.yml` (check/clippy/test без SDK).
+
+Открытые вопросы к следующей итерации: звук (0.6), бенчмарк software (0.5),
+MPRIS/audioresource/keepalive (0.7–0.8), проверка `open_url` и сети на
+устройстве (0.9), первый прогон CI.
+
+### Фаза 2 — MVP (4–6 недель)
+
+- Перенос `android/ui` + обвязки (`lib.rs`, `pages/profile/now/mood/home/download/blob`).
+- Вход по device-code (код + `open_url`), выход, восстановление сессии.
+- Главная (лендинг), поиск, коллекция (плейлисты/альбомы/артисты), страница плейлиста.
+- Плеер: очередь, play/pause/next/prev, громкость, seek, лайки, shuffle/repeat.
+- Полный экран плеера, текст песни, таймер сна.
+- MPRIS + фокус аудио + keepalive (по результатам 0.7/0.8).
+- Скачивание треков в `~/Music` (через `save.rs` + свой `download.rs`).
+- Базовые настройки: качество, тема, громкость, режим («Плавный»/«Лёгкий»), эквалайзер.
+
+**DoD:** ежедневный сценарий «войти → найти → слушать → управлять с локскрина» работает
+на эмуляторе; регрессионный чек-лист из ~25 пунктов; `cargo test --release` проходит.
+
+### Фаза 3 — Паритет с Android (4–6 недель)
+
+- «Моя волна»: сессии ротора, настройки волны, фоновый градиент/анимация (без GL).
+- Профиль: подписка, плейлисты пользователя, обложки, участники записи, история.
+- Подкасты/книги, «Под занятие», закрепы, контекстные меню/шторки.
+- Производительность: бюджеты кэшей, `Images::new(true)`, FPS на устройстве aarch64,
+  старт < 2 c, память < 150 МБ.
+- Обработка сети/офлайна, повторы запросов, `ynison`.
+- Локализация/шрифты: проверка первого запуска без сети и с пустым кэшем.
+
+**DoD:** функциональность соответствует Android-сборке на том же коммите (список
+расхождений задокументирован).
+
+### Фаза 4 — Релиз и эксплуатация (2–4 недели)
+
+- Проверка на устройстве aarch64 (не только эмулятор): FPS, батарея, фон, BT-наушники.
+- Иконки/сплэш, ориентация `Portrait`, `manifest.json` (`minOSVersion` по target SDK).
+- Подпись и канал распространения (сайдлоад; RuStore — отдельная оценка: требует armv7hl
+  и aarch64 и может не пропустить неофициальный клиент).
+- Релизный процесс форка: теги `aurora-v<версия>`, артефакты RPM, changelog.
+- Документация: установка, разрешения, известные ограничения (без QML-обложки, без
+  выбора обложки из галереи, без автозапуска/трея).
+
+**DoD:** публичный релиз форка с подписанными RPM и исходниками.
+
+---
+
+## 4. Апстрим (неблокирующий трек)
+
+### Принципы
+
+- Все действия по апстриму — **после** рабочего spike/MVP и параллельно разработке.
+- В апстрим уходит только то, что маленькое, проверяемое и полезное без Авроры.
+- Отказ апстрима = продолжение форка (модель macOS-порта `rnikitin/yamusic-rs`).
+
+### Последовательность
+
+1. **Issue-предложение** (на русском) с видео/скриншотами, списком изменений,
+   предложением со-мейнтенанса и вопросом «в дерево или отдельным форком?».
+   Приложить ссылку на этот план и на ветку форка.
+2. **PR-1 (маленький):** `aurora/`-скелет + job `cargo check/clippy` на Ubuntu.
+   Не трогает общий код и релизы. Цель — зафиксировать место порта в дереве.
+3. **PR-2 (мобильный UI):** либо `aurora/ui` копией `android/ui`, либо общий `mobile/`
+   (обсудить отдельно — рискованнее для Android).
+4. **PR-3+ (интеграции):** MPRIS, `libaudioresource`, `libkeepalive`, Pulse-бэкенд,
+   документация. Каждый небольшой, с тестами.
+5. **Параллельные PR в сторонние проекты:**
+   - `lmaxyz/winit` → `rust-windowing/winit`: Maliit IME и `qt_surface_extension`
+     (опциональные фичи); `wl_shell` — низкая вероятность, пробовать только после (1)/(2).
+   - `lmaxyz/glutin` → `rust-windowing/glutin`: EGL-фикс для Hybris/Android-драйверов
+     на Wayland (нужен только для GL-рендера).
+   - `auroraos-rs/maliit`: стабилизация и документация крейта.
+
+### Ограничения для апстрима
+
+- В публичный CI апстрима — только компиляция `aurora/`; упаковка/подпись/валидатор —
+  self-hosted runner или ручная сборка (SDK нельзя перераспределять).
+- Релизные артефакты Авроры не включать в воспроизводимые релизы апстрима до отдельной
+  договорённости (git-зависимость `winit`, подпись, PSDK).
+- Не предлагать изменения корневого `Cargo.toml`/lock.
+
+### Форк как постоянная модель
+
+- Ветка `aurora` (разработка) + регулярный ребейз на `upstream/main`.
+- Локальные патчи общего кода минимизировать и фиксировать в `AURORA_FORK.md`
+  (что и зачем отличается от апстрима).
+- Еженедельный синк; конфликты в `android/ui` — ручной перенос в `aurora/ui`.
+- Теги/релизы форка: `aurora-v<версия>`, подпись своими сертификатами, публичные исходники.
+
+---
+
+## 5. Риски и меры
+
+| Риск | Вероятность | Влияние | Мера |
+|---|---|---|---|
+| Эмулятор не стартует (kvm/render/EGL) | Снят для обычного запуска | Блокировал spike | `sfdk emulator start` без `--headless` работает; headless (`egl-headless`) оставлен отдельной задачей |
+| Форк `winit` отстаёт/несовместим с Slint 1.18 | Средняя | Высокое | pin rev, ребейз 0.30.12→0.30.13, тест `wayland-info` + hello |
+| Maliit не поднимается / ломает layout | Средняя | Высокое | тест в фазе 0, resize-логика из форка |
+| ALSA не играет в Sailjail | Средняя | Высокое | `libpulse`-бэкенд в `output.rs` (player не меняется) |
+| Нет управления на локскрине/фокусе | Средняя | Среднее | `libaudioresource` + `libkeepalive`; задокументировать ограничение |
+| Производительность software-рендера на ARM | Средняя | Среднее | «Лёгкий» режим, бюджеты кэшей, `skia-software`/`skia-opengl` запасом |
+| DPI/масштаб | Средняя | Среднее | не хардкодить `SLINT_SCALE_FACTOR=2.0`; scale из композитора + эвристика. Сейчас: x86_64-эмулятор → 2, aarch64 → композитор; проверить на устройстве |
+| Несовместимый rpmbuild/подпись | Уже случилось | Блокирует установку | PSDK rpmbuild + `rpmsign-external` с gost-движком; `rpm-validator` проходит |
+| `open_url` не работает в Sailjail | Средняя | Низкое | `--private-bin` блокирует `xdg-open`/`gio`; перейти на D-Bus-вызов браузера, на эмуляторе открывать ссылку на хосте |
+| Дрейф UI относительно Android | Высокая | Среднее | общий `mobile/` (если примут) или регулярный перенос |
+| Апстрим откажет | Средняя | Низкое (по дизайну) | форк продолжается, общие PR отдельно |
+| RuStore/бренд Яндекса | Средняя | Среднее | сайдлоад, дисклеймер, отдельная оценка публикации |
+
+---
+
+## 6. Что проверять при ревью этапов
+
+- `cargo clippy --release --all-targets -- -D warnings` и `cargo test --release`
+  для общего кода (без изменений) и для `aurora/`.
+- Компиляция Windows/Linux/Android-сборок не затронута (нет правок корня).
+- `rpm-validator -p regular` без ошибок; предупреждения разобраны.
+- Установка/удаление RPM, права 0600 у `config.json`, отсутствие записи вне песочницы.
+- Чек-лист UX: вход, выход, поиск, плейлисты, очередь, лайки, текст песни, локскрин,
+  звонок во время игры, погасший экран, BT-наушники, поворот, клавиатура, офлайн.
+
+---
+
+## 7. Первые действия
+
+1. ✅ Разобраться с запуском эмулятора (`kvm`/`render`/EGL) или подключить устройство.
+   Обычный `sfdk emulator start` работает; headless — отдельная задача.
+2. ✅ `wayland-info` на устройстве: `wl_shell` есть, `xdg_wm_base` нет,
+   `wl_seat` v4 с touch, `zwp_text_input_manager_v2`, output 720×1600.
+3. ✅ Скелет `aurora/`: `Cargo.toml` + pin `winit` rev + `renderer-software` + hello-окно.
+4. ⏳ Maliit проверен (клавиатура и resize работают); звук (cpal→Pulse) — следующий шаг.
+5. ✅ Ветка `aurora` и `AURORA_FORK.md`; план — в этот файл.

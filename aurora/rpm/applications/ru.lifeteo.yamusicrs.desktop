@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+X-Nemo-Application-Type=silica-qt5
+Icon=ru.lifeteo.yamusicrs
+Exec=/usr/bin/ru.lifeteo.yamusicrs
+Name=Yandex Music RS
+Name[ru]=Яндекс Музыка RS
+Comment=Unofficial Yandex Music client
+Comment[ru]=Неофициальный клиент Яндекс Музыки
+
+[X-Application]
+Permissions=Internet;Audio;UserDirs;Music;Pictures
+OrganizationName=ru.lifeteo
+ApplicationName=yamusicrs
+ExecDBus=/usr/bin/ru.lifeteo.yamusicrs
+
+[X-Aurora-Application]
+Orientation=Portrait

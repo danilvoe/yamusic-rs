@@ -1,0 +1,135 @@
+# Яндекс Музыка RS для ОС Аврора
+
+Порт мобильного клиента на ОС Аврора 5.x. Отдельный крейт `aurora/`, общий код
+берётся из корневого `src/` через `#[path]`; корневые `Cargo.toml`/`Cargo.lock`
+не меняются.
+
+Текущее состояние — **скелет (фаза 1)**: окно Slint через форк winit, нижняя
+навигация, мини-плеер, пустые страницы, RPM-упаковка и CI-проверка. Вход, поиск
+и звук подключаются на следующих этапах.
+
+## Требования
+
+- Rust 1.92+ (проверено на 1.95).
+- Aurora SDK: `~/AuroraOS` (target `AuroraOS-5.2.0.180`).
+- Для aarch64: `cross` и sysroot Aurora.
+- Для подписи/валидации: ключ и сертификат `regular_key.pem`/`regular_cert.pem`
+  (по умолчанию в `~/AuroraProject`), `rpmsign-external` и `rpm-validator` из
+  Platform SDK.
+- Для установки в эмулятор: `audb` (`cargo install audb-client --version 0.4.2 --locked`).
+
+## Сборка
+
+```sh
+# x86_64 для эмулятора: нативная сборка на x86_64-хосте (glibc 2.38 совпадает)
+cd aurora
+./build.sh x86_64
+
+# aarch64 для устройства: cross + sysroot Aurora
+./build.sh aarch64
+
+# то же, но x86_64 тоже через cross
+AURORA_CROSS=1 ./build.sh x86_64
+
+# установить в запущенный эмулятор и запустить
+AURORA_INSTALL=1 AURORA_RUN=1 ./build.sh x86_64
+```
+
+Артефакты:
+
+- `aurora/bin/<arch>/yamusic-rs` — бинарник;
+- `aurora/.rpmbuild/RPMS/<arch>/ru.lifeteo.yamusicrs-<версия>-1.<arch>.rpm`.
+
+Без подписи RPM не установится на обычном устройстве. Подпись можно отключить
+(`AURORA_SIGN=0`), если нужен только локальный `rpmbuild`.
+
+`build.sh` использует `rpmbuild`, `rpmsign-external` и `rpm-validator` из
+Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборка 4.0.4 пишет
+заголовок, который rpm 4.16 из PSDK и устройство не читают. Ключ и сертификат
+по умолчанию — `~/AuroraProject/regular_key.pem` и `regular_cert.pem`,
+переопределяются через `AURORA_KEY`/`AURORA_CERT`.
+
+## Проверено на эмуляторе
+
+- `sfdk emulator start` (обычный, не `--headless`) — AuroraOS-5.2.0.180 x86_64.
+- Wayland: `wl_shell` v1, `xdg_wm_base` нет, `wl_seat` v4 (touch), Maliit через
+  `zwp_text_input_manager_v2` + D-Bus.
+- Скелет открывается во весь экран, нижняя навигация и мини-плеер работают.
+- Поле поиска получает фокус, клавиатура Maliit появляется, окно
+  перестраивается (1600 → 1129 px по высоте).
+- RPM подписан, `rpm-validator -p regular` проходит, пакет ставится через APM
+  и запускается под `firejail`.
+
+Первый запуск после установки показывает системный диалог разрешений
+(Internet, Audio, Music, Pictures, UserDirs, уведомления). `audb app launch`
+в это время может вернуть timeout — нажмите «Разрешить» и подождите.
+
+## Эмулятор
+
+```sh
+export PATH="$HOME/AuroraOS/bin:$PATH"
+sfdk emulator start          # обычный запуск с окном
+sfdk emulator status
+sfdk emulator exec -- uname -a
+```
+
+`sfdk emulator start --headless` в этом окружении падает на `egl: not available`:
+QEMU получает `-display egl-headless` без рабочего EGL. Для скелета используйте
+обычный запуск (на хосте есть `DISPLAY`) или обёртку `audb`, которая заменяет
+`egl-headless`/`gl=on` на программную поверхность и добавляет QMP.
+
+Проверенные глобалы Wayland (AuroraOS-5.2.0.180, x86_64):
+
+- `wl_shell` v1 — **есть**, `xdg_wm_base` — **нет**;
+- `wl_seat` v4: pointer, keyboard, touch;
+- `zwp_text_input_manager_v2` (v3 нет), отдельный Maliit через D-Bus;
+- `qt_surface_extension`, `qt_windowmanager`, `zwlr_layer_shell_v1`;
+- output 720×1600, scale 1 (Qt при этом сообщает EGLFS scale 2).
+
+Поэтому нужен `lmaxyz/winit` с `wl_shell` и Maliit, а не стоковый winit.
+
+## Структура
+
+```
+aurora/
+  Cargo.toml/.cargo/config.toml/Cross.toml/build.rs
+  build.sh
+  src/
+    lib.rs          #[path] на общий src/, запуск окна
+    main.rs
+    sys.rs          XDG-пути, open_url, hostname, память
+    secret.rs       seal/open/forget = None → токен в config.json (0600)
+    output.rs       пока общий cpal/ALSA→Pulse, затем libpulse
+    media.rs        заглушка MPRIS/audioresource/keepalive
+  ui/app.slint      окно, навигация, мини-плеер, пустые страницы
+  rpm/              spec, desktop, иконки 86/108/128/172, manifest.json
+```
+
+## Ограничения текущего этапа
+
+- Нет входа, API-запросов, звука и MPRIS: это заглушки.
+- Нет `libappdir` и D-Bus `DeviceInfo`: используются XDG-пути, а `hostname`
+  в песочнице недоступен.
+- `open_url` вызывает `xdg-open`, затем `gio open`. В Sailjail приложение
+  запускается с `--private-bin=ru.lifeteo.yamusicrs`, и запуск внешних
+  процессов не проходит; в образе эмулятора вдобавок нет браузера и
+  обработчика `x-scheme-handler/https`. Следующий шаг — D-Bus-вызов браузера,
+  а не `spawn`. Пока ссылку `ya.ru/device` нужно открыть на хосте.
+- `renderer-software`: тени (`draw_box_shadow`) не рисуются, анимации волны
+  будут градиентными без GL.
+- `libasound`/`libxkbcommon` исключены из `Requires` в spec: на устройстве они
+  есть, но отсутствуют в allowed-списке валидатора.
+- Масштаб: эмулятор отдаёт Wayland output со scale 1 при EGLFS scale 2, а
+  файл `QT_QPA_EGLFS_SCALE` в песочницу не пробрасывается. Для x86_64-сборки
+  (эмулятор) выставляется `SLINT_SCALE_FACTOR=2`; на aarch64 используется
+  scale композитора. Реальное x86_64-устройство потребует калибровки.
+- `Cargo.lock` в `aurora/` свой; `SLINT_SCALE_FACTOR` влияет только на запуск,
+  не на сборку.
+
+## Лицензии сторонних артефактов
+
+- `lmaxyz/winit` — Apache-2.0/MIT, ревизия зафиксирована в `Cargo.toml`.
+- `maliit` (зависимость форка winit) — MIT/Apache-2.0.
+- Шаблоны spec/desktop/иконок — Apache-2.0 (`auroraos-rs/slint-aurora-template`,
+  `keygenqt/aurora-rs`).
+- Сам проект — GPL-3.0-only.

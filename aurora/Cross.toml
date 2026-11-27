@@ -1,0 +1,16 @@
+# Кросс-сборка через cross. Sysroot Aurora подставляется в build.sh:
+#   PKG_CONFIG_SYSROOT_DIR=$HOME/AuroraOS/mersdk/targets/AuroraOS-5.2.0.180-<arch>.default
+# В образе нужны только инструменты компиляции и pkg-config; сами библиотеки
+# берутся из sysroot Aurora.
+
+[target.aarch64-unknown-linux-gnu]
+image = "ubuntu:24.04"
+pre-build = [
+    "apt-get update && apt-get install -y --no-install-recommends build-essential clang pkg-config g++-aarch64-linux-gnu",
+]
+
+[target.x86_64-unknown-linux-gnu]
+image = "ubuntu:24.04"
+pre-build = [
+    "apt-get update && apt-get install -y --no-install-recommends build-essential clang pkg-config",
+]

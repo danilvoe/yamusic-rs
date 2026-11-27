@@ -1,0 +1,483 @@
+// Скелет мобильного UI Авроры: окно, нижняя навигация, мини-плеер и пустые
+// страницы. Порт android/ui будет переноситься сюда начиная с фазы 2.
+
+export global Now {
+    in-out property <string> title: "Ничего не играет";
+    in-out property <string> artists: "";
+    in-out property <image> cover;
+    in-out property <bool> playing: false;
+    in-out property <bool> loading: false;
+    in-out property <float> progress: 0.0;
+    in-out property <string> position-text: "0:00";
+    in-out property <string> duration-text: "0:00";
+    in-out property <string> source: "Главная";
+    in-out property <string> status: "Скелет порта";
+    in-out property <int> quality: 0;
+    in-out property <bool> timer-on: false;
+    in-out property <string> timer-left: "";
+
+    callback play-pause();
+    callback next();
+    callback prev();
+    callback like();
+    callback share();
+    callback seek(float);
+    callback set-quality(int);
+    callback start-timer(int, bool);
+    callback stop-timer();
+}
+
+component Card inherits Rectangle {
+    in property <string> heading;
+    in property <string> text;
+    height: 92px;
+    border-radius: 18px;
+    background: #17171c;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        Text {
+            text: root.heading;
+            color: #f5f5f7;
+            font-size: 17px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.text;
+            color: #8e8e96;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component HomePage inherits Rectangle {
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 18px;
+        padding-top: 28px;
+        spacing: 14px;
+
+        Text {
+            text: "Добрый день";
+            color: #f5f5f7;
+            font-size: 28px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Главная: лендинг, рекомендации и «Моя волна» появятся в фазе 2.";
+            color: #8e8e96;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Card {
+            heading: "Моя волна";
+            text: "Сессии ротора, настройки волны и градиентный фон — фаза 3.";
+        }
+        Card {
+            heading: "Недавнее";
+            text: "История прослушивания подтянется из общего src/history.rs.";
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+            Text {
+                text: "♪";
+                color: #2e2e36;
+                font-size: 120px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component CollectionPage inherits Rectangle {
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 18px;
+        padding-top: 28px;
+        spacing: 12px;
+
+        Text {
+            text: "Коллекция";
+            color: #f5f5f7;
+            font-size: 28px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Плейлисты, альбомы, артисты и «Мне нравится» — фаза 2.";
+            color: #8e8e96;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        for name in ["Мне нравится", "Плейлисты", "Альбомы", "Артисты"] : Rectangle {
+            height: 56px;
+            border-radius: 14px;
+            background: #17171c;
+            Text {
+                x: 16px;
+                text: name;
+                color: #f5f5f7;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width - 32px;
+                text: "›";
+                color: #8e8e96;
+                font-size: 22px;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+    }
+}
+
+component SearchPage inherits Rectangle {
+    in-out property <string> query;
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 18px;
+        padding-top: 28px;
+        spacing: 14px;
+
+        Text {
+            text: "Поиск";
+            color: #f5f5f7;
+            font-size: 28px;
+            font-weight: 700;
+        }
+        Rectangle {
+            height: 46px;
+            border-radius: 23px;
+            background: #202027;
+            if root.query == "" : Text {
+                x: 16px;
+                y: 10px;
+                width: parent.width - 32px;
+                height: 26px;
+                text: "Трек, артист, альбом";
+                color: #5f5f66;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            TextInput {
+                x: 16px;
+                y: 10px;
+                width: parent.width - 32px;
+                height: 26px;
+                text <=> root.query;
+                color: #f5f5f7;
+                font-size: 15px;
+                single-line: true;
+            }
+        }
+        Text {
+            text: "Поле проверяет Maliit: при фокусе снизу должна появиться клавиатура, окно — перестроиться.";
+            color: #8e8e96;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Card {
+            heading: "Результаты";
+            text: "Поиск через общий src/api.rs подключим в фазе 2.";
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+    }
+}
+
+component ProfilePage inherits Rectangle {
+    in property <string> version;
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 18px;
+        padding-top: 28px;
+        spacing: 12px;
+
+        Text {
+            text: "Профиль";
+            color: #f5f5f7;
+            font-size: 28px;
+            font-weight: 700;
+        }
+        Card {
+            heading: "Вход по коду";
+            text: "Вход, выход и восстановление сессии — фаза 2. Ссылка ya.ru/device уже открывается.";
+        }
+        Rectangle {
+            height: 48px;
+            border-radius: 14px;
+            background: #ffcc00;
+            Text {
+                text: "Открыть ya.ru/device";
+                color: #111111;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => { root.open-login(); }
+            }
+        }
+        Text {
+            text: "Версия " + root.version;
+            color: #8e8e96;
+            font-size: 12px;
+        }
+        Text {
+            text: "Неофициальный клиент. Не связан с ООО «Яндекс».";
+            color: #5f5f66;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+    }
+
+    callback open-login();
+}
+
+component MiniPlayer inherits Rectangle {
+    height: 66px;
+    background: #16161b;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 8px;
+            background: #25252c;
+            clip: true;
+
+            Text {
+                text: "♪";
+                color: #5a5a64;
+                font-size: 24px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Image {
+                source: Now.cover;
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: Now.title;
+                color: #f5f5f7;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: Now.artists;
+                color: #8e8e96;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            width: 40px;
+            height: 48px;
+            background: transparent;
+            Text {
+                text: Now.playing ? "❚❚" : "▶";
+                color: #f5f5f7;
+                font-size: 20px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { Now.play-pause(); }
+            }
+        }
+        Rectangle {
+            width: 36px;
+            height: 48px;
+            background: transparent;
+            Text {
+                text: "⏭";
+                color: #8e8e96;
+                font-size: 18px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { Now.next(); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        width: parent.width * Now.progress;
+        height: 2px;
+        background: #ffcc00;
+    }
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+
+    min-width: 0;
+    height: 56px;
+    background: transparent;
+
+    Rectangle {
+        y: 8px;
+        width: parent.width;
+        height: 30px;
+        Text {
+            text: root.label;
+            color: root.selected ? #ffcc00 : #8e8e96;
+            font-size: 12px;
+            font-weight: root.selected ? 600 : 400;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        y: parent.height - 4px;
+        x: parent.width / 2 - 12px;
+        width: 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: root.selected ? #ffcc00 : transparent;
+    }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component App inherits Window {
+    in-out property <int> tab: 0;
+    in-out property <bool> logged-in: false;
+    in-out property <string> version: "1.1.9";
+    in-out property <string> search-query: "";
+
+    title: "Яндекс Музыка RS";
+    background: #0d0d10;
+
+    callback select-tab(int);
+    callback open-url(string);
+    callback open-login();
+
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            if !root.logged-in: Rectangle {
+                background: #0d0d10;
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    padding-bottom: 28px;
+                    padding-top: 44px;
+                    spacing: 16px;
+                    Text {
+                        text: "Яндекс Музыка RS";
+                        color: #f5f5f7;
+                        font-size: 26px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Вход по коду появится в фазе 2. Пока это скелет окна и навигации.";
+                        color: #8e8e96;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        height: 48px;
+                        border-radius: 24px;
+                        background: #ffcc00;
+                        Text {
+                            text: "Продолжить";
+                            color: #111111;
+                            font-size: 15px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => { root.logged-in = true; }
+                        }
+                    }
+                }
+            }
+
+            if root.logged-in && root.tab == 0: HomePage { }
+            if root.logged-in && root.tab == 1: CollectionPage { }
+            if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
+            if root.logged-in && root.tab == 3: ProfilePage { version: root.version; open-login => { root.open-login(); } }
+        }
+
+        MiniPlayer { }
+        Rectangle {
+            height: 1px;
+            background: #232329;
+        }
+        Rectangle {
+            height: 56px;
+            background: #101014;
+            HorizontalLayout {
+                NavButton {
+                    label: "Главная";
+                    selected: root.tab == 0;
+                    horizontal-stretch: 1;
+                    clicked => { root.select-tab(0); }
+                }
+                NavButton {
+                    label: "Коллекция";
+                    selected: root.tab == 1;
+                    horizontal-stretch: 1;
+                    clicked => { root.select-tab(1); }
+                }
+                NavButton {
+                    label: "Поиск";
+                    selected: root.tab == 2;
+                    horizontal-stretch: 1;
+                    clicked => { root.select-tab(2); }
+                }
+                NavButton {
+                    label: "Профиль";
+                    selected: root.tab == 3;
+                    horizontal-stretch: 1;
+                    clicked => { root.select-tab(3); }
+                }
+            }
+        }
+    }
+}

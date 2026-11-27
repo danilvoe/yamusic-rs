@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Сборка aurora/ и RPM. По умолчанию — x86_64 для эмулятора на этой же машине.
+#
+#   ./build.sh                 # x86_64, нативная сборка (быстрый путь для эмулятора)
+#   ./build.sh aarch64         # aarch64 через cross
+#   AURORA_CROSS=1 ./build.sh x86_64   # x86_64 тоже через cross и Aurora sysroot
+#   AURORA_SIGN=0 ./build.sh   # не подписывать
+#   AURORA_INSTALL=1 ./build.sh x86_64 # установить в запущенный эмулятор через audb
+#   AURORA_RUN=1 ./build.sh    # после установки запустить приложение
+#
+# Переменные:
+#   AURORA_ARCH        архитектура (x86_64/aarch64/armv7hl)
+#   AURORA_SDK_VERSION версия target в ~/AuroraOS (по умолчанию 5.2.0.180)
+#   AURORA_SYSROOT     путь к sysroot Aurora для cross
+#   AURORA_KEY/CERT    ключ и сертификат (по умолчанию regular_* в ~/AuroraProject)
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+cd "$ROOT"
+
+ARCH="${1:-${AURORA_ARCH:-$(uname -m)}}"
+case "$ARCH" in
+    x86_64|aarch64|armv7hl) ;;
+    *) echo "Неизвестная архитектура: $ARCH (ожидается x86_64, aarch64 или armv7hl)" >&2; exit 2 ;;
+esac
+
+case "$ARCH" in
+    x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+    aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+    armv7hl) TARGET="armv7-unknown-linux-gnueabihf" ;;
+esac
+
+SDK_VERSION="${AURORA_SDK_VERSION:-5.2.0.180}"
+SYSROOT="${AURORA_SYSROOT:-$HOME/AuroraOS/mersdk/targets/AuroraOS-$SDK_VERSION-$ARCH.default}"
+PKG="${ROOT}/../packaging"
+CROSS="${AURORA_CROSS:-0}"
+
+# Нативная сборка под ту же архитектуру — самый короткий путь к эмулятору:
+# host и гостевой Aurora x86_64 используют одну glibc 2.38.
+if [ "$ARCH" = "$(uname -m)" ] && [ "$CROSS" != "1" ]; then
+    echo "==> cargo build ($TARGET, нативно)"
+    cargo build --release --target "$TARGET"
+else
+    command -v cross >/dev/null || {
+        echo "Нужен cross: cargo install cross --git https://github.com/cross-rs/cross" >&2
+        exit 1
+    }
+    [ -d "$SYSROOT" ] || {
+        echo "Нет sysroot: $SYSROOT" >&2
+        echo "Укажите AURORA_SYSROOT или AURORA_SDK_VERSION." >&2
+        exit 1
+    }
+    echo "==> cross build ($TARGET, sysroot $SYSROOT)"
+    PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
+    PKG_CONFIG_PATH="$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/lib64/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
+    cross build --release --target "$TARGET"
+fi
+
+mkdir -p "${ROOT}/bin/${ARCH}"
+install -m 0755 "${ROOT}/target/${TARGET}/release/yamusic-rs" "${ROOT}/bin/${ARCH}/yamusic-rs"
+echo "==> бинарник: aurora/bin/${ARCH}/yamusic-rs ($(stat -c%s "${ROOT}/bin/${ARCH}/yamusic-rs") байт)"
+
+# --- rpmbuild ---------------------------------------------------------------
+# Хостовый rpmbuild на ALT (4.0.4) пишет заголовок, который rpm 4.16 из PSDK
+# и устройство не читают. Если есть PSDK, собираем его rpmbuild. В
+# LD_LIBRARY_PATH сначала идут системные библиотеки: так install/cp/elfdeps
+# берут совместимый libattr, а librpm/librpmio — из PSDK.
+psdk="${PSDK_DIR:-$HOME/AuroraPlatformSDK/sdks/aurora_psdk}"
+libpath="/lib64:/usr/lib64:$psdk/usr/lib:$psdk/lib64:$psdk/usr/lib64"
+psdk_rpmbuild="$psdk/usr/bin/rpmbuild"
+sign_tool="$psdk/usr/bin/rpmsign-external"
+validator="$psdk/usr/bin/rpm-validator"
+rpm_configdir="$psdk/usr/lib/rpm"
+
+echo "==> rpmbuild ($ARCH)"
+rm -rf "${ROOT}/.rpmbuild" "${ROOT}/.rpmtmp"
+mkdir -p "${ROOT}/.rpmtmp"
+
+if [ -x "$psdk_rpmbuild" ]; then
+    LD_LIBRARY_PATH="$libpath" RPM_CONFIGDIR="$rpm_configdir" \
+        "$psdk_rpmbuild" -bb \
+        --target "$ARCH" \
+        --define "_topdir ${ROOT}/.rpmbuild" \
+        --define "_tmpdir ${ROOT}/.rpmtmp" \
+        --define "aurora_root ${ROOT}" \
+        "${ROOT}/rpm/ru.lifeteo.yamusicrs.spec"
+else
+    rpmbuild -bb \
+        --target "$ARCH" \
+        --define "_topdir ${ROOT}/.rpmbuild" \
+        --define "_tmpdir ${ROOT}/.rpmtmp" \
+        --define "aurora_root ${ROOT}" \
+        "${ROOT}/rpm/ru.lifeteo.yamusicrs.spec"
+fi
+
+RPM="$(find "${ROOT}/.rpmbuild/RPMS" -name '*.rpm' | head -1)"
+[ -n "$RPM" ] || { echo "RPM не собрался" >&2; exit 1; }
+echo "==> RPM: $RPM"
+
+# --- подпись и валидация -----------------------------------------------------
+KEY="${AURORA_KEY:-$HOME/AuroraProject/regular_key.pem}"
+CERT="${AURORA_CERT:-$HOME/AuroraProject/regular_cert.pem}"
+
+run_psdk() {
+    local tool="$1"; shift
+    LD_LIBRARY_PATH="$libpath" \
+    OPENSSL_CONF="$psdk/etc/pki/tls/openssl.cnf" \
+    OPENSSL_ENGINES="$psdk/usr/lib/engines-1.1" \
+        "$tool" "$@"
+}
+
+if [ "${AURORA_SIGN:-1}" = "1" ] && [ -x "$sign_tool" ] && [ -f "$KEY" ] && [ -f "$CERT" ]; then
+    echo "==> подпись"
+    run_psdk "$sign_tool" sign --key "$KEY" --cert "$CERT" "$RPM" || \
+        echo "!! подпись не удалась (см. сообщение выше)" >&2
+else
+    echo "==> подпись пропущена (нет $sign_tool, ключа или сертификата)"
+fi
+
+if [ -x "$validator" ]; then
+    echo "==> rpm-validator -p regular"
+    run_psdk "$validator" -p regular "$RPM" || echo "!! валидатор вернул ошибку" >&2
+else
+    echo "==> rpm-validator не найден, проверка пропущена"
+fi
+
+# --- установка и запуск в эмуляторе -----------------------------------------
+if [ "${AURORA_INSTALL:-0}" = "1" ]; then
+    command -v audb >/dev/null || { echo "Нужен audb: cargo install audb-client --version 0.4.2 --locked" >&2; exit 1; }
+    echo "==> установка через audb"
+    audb package install "$RPM"
+    if [ "${AURORA_RUN:-0}" = "1" ]; then
+        audb app launch ru.lifeteo.yamusicrs || true
+    fi
+fi

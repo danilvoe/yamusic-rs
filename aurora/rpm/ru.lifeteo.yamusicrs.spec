@@ -1,0 +1,47 @@
+%global __provides_exclude_from ^%{_datadir}/%{name}/lib/.*$
+# libasound and libxkbcommon exist on the device but are not on the
+# validator's allowed list. The app uses them through PulseAudio/Qt.
+%global __requires_exclude ^lib(asound|xkbcommon|xkbcommon-x11)\.so.*$
+
+Name:       ru.lifeteo.yamusicrs
+Summary:    Неофициальный клиент Яндекс Музыки для ОС Аврора
+Version:    1.1.9
+Release:    1
+License:    GPL-3.0-only
+URL:        https://github.com/danilvoe/yamusic-rs
+Group:      Applications/Multimedia
+
+%description
+Неофициальный клиент Яндекс Музыки на Rust и Slint для ОС Аврора.
+Мобильный интерфейс, воспроизведение через PulseAudio/ALSA, управление
+с экрана блокировки. Не связан с ООО «Яндекс».
+
+%description -l ru
+Неофициальный клиент Яндекс Музыки на Rust и Slint для ОС Аврора.
+Мобильный интерфейс, воспроизведение через PulseAudio/ALSA, управление
+с экрана блокировки. Не связан с ООО «Яндекс».
+
+%prep
+%build
+
+%install
+install -d %{buildroot}%{_bindir}
+install -m 0755 %{aurora_root}/bin/%{_target_cpu}/yamusic-rs %{buildroot}%{_bindir}/%{name}
+
+install -d %{buildroot}%{_datadir}/applications
+install -m 0644 %{aurora_root}/rpm/applications/%{name}.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
+
+for size in 86x86 108x108 128x128 172x172; do
+    install -d %{buildroot}%{_datadir}/icons/hicolor/$size/apps
+    install -m 0644 %{aurora_root}/rpm/icons/$size/%{name}.png %{buildroot}%{_datadir}/icons/hicolor/$size/apps/%{name}.png
+done
+
+install -m 0644 %{aurora_root}/rpm/manifest.json %{buildroot}/manifest.json
+
+%files
+%defattr(-,root,root,-)
+%{_bindir}/%{name}
+%defattr(644,root,root,-)
+%{_datadir}/applications/%{name}.desktop
+%{_datadir}/icons/hicolor/*/apps/%{name}.png
+/manifest.json

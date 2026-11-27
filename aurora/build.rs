@@ -1,0 +1,30 @@
+//! Сборка UI и, при кросс-сборке через Aurora sysroot, параметры линковки.
+//!
+//! На обычной машине `PKG_CONFIG_SYSROOT_DIR` не задан, поэтому build.rs ничего
+//! не добавляет: `cargo check`/`clippy` работают без Aurora SDK.
+
+use std::{env, path::PathBuf};
+
+fn main() {
+    println!("cargo:rustc-env=APP_NAME=Яндекс Музыка RS");
+    slint_build::compile("ui/app.slint").expect("slint: ui/app.slint");
+
+    // Если библиотеки когда-нибудь поедут рядом с приложением, rpath уже готов.
+    // На текущем этапе libasound/libxkbcommon берутся из системы, но пустой
+    // rpath валидатор Авроры считает предупреждением.
+    println!("cargo:rustc-link-arg=-Wl,--disable-new-dtags,-rpath=/usr/share/ru.lifeteo.yamusicrs/lib");
+
+    let Ok(sysroot) = env::var("PKG_CONFIG_SYSROOT_DIR") else { return };
+    let sysroot = PathBuf::from(sysroot);
+    if !sysroot.is_dir() {
+        return;
+    }
+
+    println!("cargo:rustc-link-arg=--sysroot={}", sysroot.display());
+    for dir in ["usr/lib", "usr/lib64", "lib", "lib64"] {
+        let dir = sysroot.join(dir);
+        if dir.is_dir() {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+        }
+    }
+}
