@@ -7,6 +7,14 @@ export global Chrome {
     in-out property <length> top-inset: 0px;
 }
 
+/// Строка результата поиска; индекс строки совпадает с индексом трека.
+export struct Row {
+    title: string,
+    subtitle: string,
+    cover: image,
+    explicit: bool,
+}
+
 export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
@@ -173,15 +181,97 @@ component CollectionPage inherits Rectangle {
     }
 }
 
+/// Трек в результатах поиска: обложка 48 dp, название, исполнители.
+component TrackRow inherits Rectangle {
+    in property <Row> item;
+    callback clicked();
+
+    height: 64px;
+    background: row-ta.pressed ? #1c1c22 : transparent;
+
+    Rectangle {
+        x: 0;
+        y: 8px;
+        width: 48px;
+        height: 48px;
+        border-radius: 8px;
+        background: #25252c;
+        clip: true;
+
+        Text {
+            text: "♪";
+            color: #5a5a64;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.cover;
+            image-fit: cover;
+        }
+    }
+    Text {
+        x: 60px;
+        y: 9px;
+        width: max(0px, root.width - 94px);
+        height: 24px;
+        text: root.item.title;
+        color: #f5f5f7;
+        font-size: 15px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 60px;
+        y: 33px;
+        width: max(0px, root.width - 94px);
+        height: 22px;
+        text: root.item.subtitle;
+        color: #8e8e96;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.item.explicit: Rectangle {
+        x: root.width - 34px;
+        y: 23px;
+        width: 26px;
+        height: 18px;
+        border-radius: 4px;
+        background: #2e2e36;
+        Text {
+            text: "18+";
+            color: #b9b9c2;
+            font-size: 10px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    row-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
 component SearchPage inherits Rectangle {
     in-out property <string> query;
+    in property <[Row]> rows;
+    in property <bool> loading;
+    in property <bool> done;
+    in property <string> error;
+    callback submit(string);
+    callback play(int);
 
     VerticalLayout {
         padding-left: 18px;
         padding-right: 18px;
-        padding-bottom: 18px;
+        padding-bottom: 8px;
         padding-top: 28px + Chrome.top-inset;
-        spacing: 14px;
+        spacing: 10px;
 
         Text {
             text: "Поиск";
@@ -189,42 +279,81 @@ component SearchPage inherits Rectangle {
             font-size: 28px;
             font-weight: 700;
         }
-        Rectangle {
+        // Поле ввода остаётся вне Flickable: Maliit не должен прокручивать
+        // его вместе с результатами.
+        HorizontalLayout {
             height: 46px;
-            border-radius: 23px;
-            background: #202027;
-            if root.query == "" : Text {
-                x: 16px;
-                y: 10px;
-                width: parent.width - 32px;
-                height: 26px;
-                text: "Трек, артист, альбом";
-                color: #5f5f66;
-                font-size: 15px;
-                vertical-alignment: center;
+            spacing: 10px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 46px;
+                border-radius: 23px;
+                background: #202027;
+                if root.query == "" : Text {
+                    x: 16px;
+                    y: 10px;
+                    width: parent.width - 32px;
+                    height: 26px;
+                    text: "Трек, артист, альбом";
+                    color: #5f5f66;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                TextInput {
+                    x: 16px;
+                    y: 10px;
+                    width: parent.width - 32px;
+                    height: 26px;
+                    text <=> root.query;
+                    color: #f5f5f7;
+                    font-size: 15px;
+                    single-line: true;
+                    accepted => { root.submit(root.query); }
+                }
             }
-            TextInput {
-                x: 16px;
-                y: 10px;
-                width: parent.width - 32px;
-                height: 26px;
-                text <=> root.query;
-                color: #f5f5f7;
-                font-size: 15px;
-                single-line: true;
+            Rectangle {
+                width: 68px;
+                height: 46px;
+                border-radius: 23px;
+                background: find-ta.pressed ? #e6b800 : #ffcc00;
+                Text {
+                    text: "Найти";
+                    color: #111111;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                find-ta := TouchArea {
+                    clicked => { root.submit(root.query); }
+                }
             }
         }
+
         Text {
-            text: "Поле проверяет Maliit: при фокусе снизу должна появиться клавиатура, окно — перестроиться.";
-            color: #8e8e96;
+            visible: root.loading || root.error != "" || root.rows.length == 0;
+            text: root.loading
+                ? "Ищем…"
+                : root.error != ""
+                    ? root.error
+                    : root.done ? "Ничего не найдено" : "Введите название трека или исполнителя.";
+            color: root.error != "" ? #ff8a80 : #8e8e96;
             font-size: 13px;
             wrap: word-wrap;
         }
-        Card {
-            heading: "Результаты";
-            text: "Поиск через общий src/api.rs подключим в фазе 2.";
+
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, root.rows.length * 64px);
+            for row[i] in root.rows: TrackRow {
+                width: parent.width;
+                y: i * 64px;
+                item: row;
+                clicked => { root.play(i); }
+            }
         }
-        Rectangle { vertical-stretch: 1; background: transparent; }
     }
 }
 
@@ -870,6 +999,10 @@ export component App inherits Window {
     in-out property <bool> player-open: false;
     in-out property <string> version: "1.1.9";
     in-out property <string> search-query: "";
+    in-out property <[Row]> search-rows;
+    in-out property <bool> search-loading: false;
+    in-out property <bool> search-done: false;
+    in-out property <string> search-error: "";
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
 
@@ -878,6 +1011,8 @@ export component App inherits Window {
 
     callback select-tab(int);
     callback play-wave();
+    callback search-submit(string);
+    callback play-result(int);
     callback open-url(string);
     callback open-login();
     callback retry-login();
@@ -906,7 +1041,15 @@ export component App inherits Window {
 
                 if root.logged-in && root.tab == 0: HomePage { play-wave => { root.play-wave(); } }
                 if root.logged-in && root.tab == 1: CollectionPage { }
-                if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
+                if root.logged-in && root.tab == 2: SearchPage {
+                    query <=> root.search-query;
+                    rows: root.search-rows;
+                    loading: root.search-loading;
+                    done: root.search-done;
+                    error: root.search-error;
+                    submit(text) => { root.search-submit(text); }
+                    play(index) => { root.play-result(index); }
+                }
                 if root.logged-in && root.tab == 3: ProfilePage {
                     version: root.version;
                     logout => {

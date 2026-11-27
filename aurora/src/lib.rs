@@ -70,16 +70,18 @@ mod intents;
 #[allow(dead_code)]
 mod media;
 mod output;
+mod search;
 #[allow(dead_code)]
 mod secret;
 mod sys;
 mod tone;
 
 use config::log;
-use player::{Cmd, Player, Repeat, Source, Status};
+use player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
 use slint::{ComponentHandle, Image};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 slint::include_modules!();
@@ -294,7 +296,8 @@ fn start_login(ui: &App, player: Player) {
                         cfg.token_expires = token.expires_in.map(|s| config::now_secs() + s);
                         cfg.save();
                         log("вход: токен получен и сохранён");
-                        player.send(Cmd::Login(token.access.clone()));
+                        let access = token.access.clone();
+                        player.send(Cmd::Login(access.clone()));
 
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -304,6 +307,8 @@ fn start_login(ui: &App, player: Player) {
                             if let Some(ui) = weak.upgrade() {
                                 ui.set_login_code("".into());
                                 ui.set_login_hint("".into());
+                                let api = Arc::new(api::Api::new(&access));
+                                search::start(&ui, api, IMAGES.with(|i| i.clone()));
                                 ui.set_logged_in(true);
                             }
                         });
@@ -356,6 +361,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let cfg = config::Config::load();
     if let Some(token) = cfg.token.clone() {
         log("вход: найден сохранённый токен");
+        let api = Arc::new(api::Api::new(&token));
+        search::start(&ui, api, IMAGES.with(|i| i.clone()));
         ui.set_logged_in(true);
         player.send(Cmd::Login(token));
     } else {
@@ -500,6 +507,28 @@ pub fn run() -> Result<(), slint::PlatformError> {
         });
     }
 
+    ui.on_search_submit(|text| search::submit(text.to_string()));
+
+    {
+        let player = player.clone();
+        ui.on_play_result(move |index| {
+            let tracks = search::tracks();
+            let start = index.max(0) as usize;
+            if start >= tracks.len() {
+                return;
+            }
+            log(format!("поиск: играем «{}»", tracks[start].title));
+            player.send(Cmd::PlayList {
+                source: Source::List { kind: ListKind::Tracks, id: String::new(), title: "Поиск".into() },
+                tracks,
+                start,
+                after: After::Wave(Source::Wave),
+            });
+            // Как и у волны, `PlayList` только наполняет очередь.
+            player.send(Cmd::Resume);
+        });
+    }
+
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
     ui.on_test_sound(tone::start);
@@ -522,6 +551,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // Старый поток опроса не должен вернуть аккаунт после выхода.
             LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
             ui.global::<Now>().set_wave_starting(false);
+            search::clear();
             player.send(Cmd::Logout);
             let mut cfg = config::Config::load();
             if let Some(token) = cfg.token.clone() {
