@@ -17,7 +17,12 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Сколько держать аудиоресурс после паузы. При смене трека `playing` на миг
+/// становится `false`; если отпустить ресурс сразу, следующий `acquire` может
+/// получить `available=false`, и трек встанет на паузу через несколько секунд.
+const RESOURCE_HOLD: Duration = Duration::from_secs(3);
 
 /// Плеер что-то изменил. MPRIS сам опрашивает состояние раз в 500 мс, а
 /// системные ресурсы — раз в 400 мс; отдельный сигнал не нужен.
@@ -85,7 +90,10 @@ fn platform(player: Player) {
     loop {
         thread::sleep(Duration::from_millis(400));
         platform.tick();
-        let now = state(&player).playing || MANUAL_PLAYING.load(Ordering::SeqCst);
+        // Ресурс нужен ещё на загрузке: иначе звук стартует раньше, чем система
+        // выдала разрешение, и через несколько секунд может забрать его.
+        let s = state(&player);
+        let now = s.playing || s.loading || MANUAL_PLAYING.load(Ordering::SeqCst);
         if now != playing {
             playing = now;
             platform.set_playing(now);
@@ -103,7 +111,10 @@ fn state(player: &Player) -> Shared {
 struct Platform {
     audio: Option<AudioResource>,
     keepalive: Option<KeepAlive>,
+    /// Ресурс нужен: играем или загружаем трек.
     playing: bool,
+    /// Когда отпустить ресурс, если воспроизведение так и не вернулось.
+    release_at: Option<Instant>,
     ticks: u32,
     kicked: bool,
 }
@@ -114,6 +125,7 @@ impl Platform {
             audio: AudioResource::new(player),
             keepalive: KeepAlive::new(),
             playing: false,
+            release_at: None,
             ticks: 0,
             kicked: false,
         }
@@ -124,18 +136,33 @@ impl Platform {
             return;
         }
         self.playing = playing;
-        if let Some(audio) = &self.audio {
-            if playing {
+        if playing {
+            self.release_at = None;
+            log("медиа: запрашиваю аудиоресурс");
+            if let Some(audio) = &self.audio {
                 audio.acquire();
-            } else {
-                audio.release();
+            }
+            if let Some(keepalive) = &mut self.keepalive {
+                keepalive.start();
+            }
+        } else {
+            // Не отпускаем сразу: смена трека даёт короткий `playing=false`.
+            self.release_at = Some(Instant::now() + RESOURCE_HOLD);
+            if let Some(keepalive) = &mut self.keepalive {
+                keepalive.stop();
             }
         }
-        if let Some(keepalive) = &mut self.keepalive {
-            if playing {
-                keepalive.start();
-            } else {
-                keepalive.stop();
+    }
+
+    fn release_if_idle(&mut self) {
+        if self.playing {
+            return;
+        }
+        if self.release_at.is_some_and(|at| Instant::now() >= at) {
+            self.release_at = None;
+            log("медиа: отпускаю аудиоресурс");
+            if let Some(audio) = &self.audio {
+                audio.release();
             }
         }
     }
@@ -143,6 +170,7 @@ impl Platform {
     /// GLib-таймеры libkeepalive крутятся на этом же потоке.
     fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
+        self.release_if_idle();
         let available = self.audio.as_ref().map(AudioResource::available).unwrap_or(true);
         if self.playing {
             if available {
@@ -287,6 +315,7 @@ unsafe extern "C" fn acquired(_resource: *mut c_void, acquired: bool, user: *mut
     state.available.store(acquired, Ordering::SeqCst);
     let player = state.player.lock().unwrap();
     let playing = player.state().playing;
+    log(format!("медиа: совет available={acquired}, играет={playing}"));
     if acquired {
         if state.paused_by_system.swap(false, Ordering::SeqCst) {
             player.send(Cmd::Resume);

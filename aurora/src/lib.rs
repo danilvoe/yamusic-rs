@@ -110,6 +110,9 @@ fn time(sec: f32) -> String {
 fn sync_now(ui: &App, player: &Player) {
     let s = player.state();
     let now = ui.global::<Now>();
+    if now.get_playing() != s.playing {
+        log(format!("плеер: playing={}", s.playing));
+    }
     now.set_playing(s.playing);
     now.set_loading(s.loading);
     now.set_has_track(s.track.is_some());
