@@ -7,7 +7,8 @@
 Текущее состояние — **скелет (фаза 1)**: окно Slint через форк winit, нижняя
 навигация, мини-плеер, пустые страницы, RPM-упаковка и CI-проверка. Звук,
 MPRIS и системные ресурсы Авроры подключены; вход, API-запросы и настоящий
-плеер — следующие этапы.
+плеер — следующие этапы. Скелет собран, установлен и открывается на реальном
+устройстве (TrustPhone T1, Aurora 5.2.2.110).
 
 ## Требования
 
@@ -81,6 +82,23 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
 (Internet, Audio, Music, Pictures, UserDirs, уведомления). `audb app launch`
 в это время может вернуть timeout — нажмите «Разрешить» и подождите.
 
+## Проверено на устройстве
+
+TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-10:
+
+- Установка через APM (`ru.omp.APM.Install`); файлы в
+  `/opt/app/ru.lifeteo.yamusicrs/`.
+- Приложение открывается на весь экран (720×1600, портрет), нижняя навигация
+  и мини-плеер видны; статус-бар не перекрывает контент. Проверено скриншотом
+  lipstick.
+- Чтобы это заработало, понадобились: Wayland `app_id`
+  (`slint::set_xdg_app_id`), `request_redraw()` первые секунды после старта и
+  две правки форка winit — `PortraitOrientation` и
+  `set_buffer_transform(Normal)`. Подробности — в `AURORA_FORK.md` и журнале
+  `AURORA_PLAN.md`.
+- MPRIS, звук, звонок/keepalive, `open_url` и сеть на устройстве ещё не
+  проверялись.
+
 ## Эмулятор
 
 ```sh
@@ -119,6 +137,7 @@ aurora/
     output.rs       PulseAudio напрямую через libpulse-simple (dlopen)
     media.rs        MPRIS, libaudioresource, libkeepalive-glib
   ui/app.slint      окно, навигация, мини-плеер, пустые страницы
+  vendor/winit/     форк lmaxyz/winit + портрет/transform-патчи (см. AURORA_FORK)
   rpm/              spec, desktop, иконки 86/108/128/172, manifest.json
 ```
 
@@ -156,7 +175,8 @@ aurora/
 
 ## Лицензии сторонних артефактов
 
-- `lmaxyz/winit` — Apache-2.0/MIT, ревизия зафиксирована в `Cargo.toml`.
+- `lmaxyz/winit` — Apache-2.0/MIT, ревизия зафиксирована в
+  `vendor/winit` (копия форка с двумя правками под Аврору).
 - `maliit` (зависимость форка winit) — MIT/Apache-2.0.
 - Шаблоны spec/desktop/иконок — Apache-2.0 (`auroraos-rs/slint-aurora-template`,
   `keygenqt/aurora-rs`).

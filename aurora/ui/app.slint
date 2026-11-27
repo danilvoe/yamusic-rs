@@ -1,6 +1,12 @@
 // Скелет мобильного UI Авроры: окно, нижняя навигация, мини-плеер и пустые
 // страницы. Порт android/ui будет переноситься сюда начиная с фазы 2.
 
+// Системные отступы окна. На устройстве сверху есть статус-бар, на
+// эмуляторе его нет.
+export global Chrome {
+    in-out property <length> top-inset: 0px;
+}
+
 export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
@@ -57,7 +63,7 @@ component HomePage inherits Rectangle {
         padding-left: 18px;
         padding-right: 18px;
         padding-bottom: 18px;
-        padding-top: 28px;
+        padding-top: 28px + Chrome.top-inset;
         spacing: 14px;
 
         Text {
@@ -99,7 +105,7 @@ component CollectionPage inherits Rectangle {
         padding-left: 18px;
         padding-right: 18px;
         padding-bottom: 18px;
-        padding-top: 28px;
+        padding-top: 28px + Chrome.top-inset;
         spacing: 12px;
 
         Text {
@@ -144,7 +150,7 @@ component SearchPage inherits Rectangle {
         padding-left: 18px;
         padding-right: 18px;
         padding-bottom: 18px;
-        padding-top: 28px;
+        padding-top: 28px + Chrome.top-inset;
         spacing: 14px;
 
         Text {
@@ -199,7 +205,7 @@ component ProfilePage inherits Rectangle {
         padding-left: 18px;
         padding-right: 18px;
         padding-bottom: 18px;
-        padding-top: 28px;
+        padding-top: 28px + Chrome.top-inset;
         spacing: 12px;
 
         Text {

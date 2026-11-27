@@ -84,10 +84,25 @@ slint::include_modules!();
 pub fn run() -> Result<(), slint::PlatformError> {
     sys::init();
     sys::apply_scale_override();
+    log("aurora: run()");
 
     let ui = App::new()?;
+    // Аврора связывает окно с .desktop по Wayland app_id. Slint сам его не
+    // выставляет, и без этого окно считается чужим: приложение запускается,
+    // но остаётся обложкой на домашнем экране и не открывается на весь экран.
+    // RuntimeManager передаёт AURORA_APP_ID; при ручном запуске берём имя пакета.
+    let app_id = std::env::var("AURORA_APP_ID")
+        .unwrap_or_else(|_| "ru.lifeteo.yamusicrs".to_string());
+    match slint::set_xdg_app_id(app_id.clone()) {
+        Ok(()) => log(format!("aurora: app_id={app_id}")),
+        Err(err) => log(format!("aurora: app_id {app_id}: {err}")),
+    }
     ui.set_logged_in(true);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    // На реальном устройстве окно рисуется под системным статус-баром.
+    // На эмуляторе системной панели нет, оставляем 0.
+    ui.global::<Chrome>()
+        .set_top_inset(if cfg!(target_arch = "aarch64") { 44.0 } else { 0.0 });
     // На телефоне окно занимает весь экран; на эмуляторе это просто 360×800.
     ui.window().set_fullscreen(true);
 
@@ -95,6 +110,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // MPRIS и системные ресурсы уже подключаются как на устройстве.
     let player = Player::spawn(std::sync::Arc::new(|| {}));
     media::start(player.clone());
+    log("aurora: media запущен");
 
     {
         let player = player.clone();
@@ -132,11 +148,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     // Скелет UI рисует состояние плеера по общему `Shared`.
     let timer = slint::Timer::default();
+    let mut ticks = 0i32;
     {
         let weak = ui.as_weak();
         let player = player.clone();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
             let Some(ui) = weak.upgrade() else { return };
+            // На Авроре первый show иногда не доходит до композитора: окно
+            // создаётся, но кадр не отправляется, и висит splash до таймаута.
+            // Первые секунды подталкиваем redraw; дальше хватает изменений UI.
+            if ticks < 30 {
+                ui.window().request_redraw();
+            }
+            ticks += 1;
             let s = player.state();
             let now = ui.global::<Now>();
             now.set_playing(s.playing);
@@ -182,5 +206,26 @@ pub fn run() -> Result<(), slint::PlatformError> {
             .ok();
     });
 
-    ui.run()
+    // Диагностика первого экрана на устройстве: какой размер окна выдал
+    // композитор. Полезно при разборе жалоб «не запускается».
+    let diag = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        diag.start(slint::TimerMode::SingleShot, Duration::from_secs(2), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let window = ui.window();
+            let size = window.size();
+            log(format!(
+                "aurora: окно {}x{}, visible={}, fullscreen={}",
+                size.width,
+                size.height,
+                window.is_visible(),
+                window.is_fullscreen()
+            ));
+        });
+    }
+
+    let result = ui.run();
+    log("aurora: ui.run() завершился");
+    result
 }

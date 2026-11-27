@@ -62,7 +62,8 @@
 aurora/
   Cargo.toml            # slint 1.18: backend-winit-wayland, renderer-software,
                         #   unstable-fontique-011, unstable-winit-030, compat-1-2, std
-                        # [patch.crates-io] winit = { git = "…/lmaxyz/winit", rev = "<sha>" }
+                        # [patch.crates-io] winit = { path = "vendor/winit" }
+                        #   (форк lmaxyz/winit + portrait/transform-патчи)
   Cargo.lock            # свой, с зафиксированным rev
   build.rs              # slint-build + bindgen для libaudioresource/libappdir (если нужно)
   Cross.toml / Dockerfile.aarch64 / build.sh / .cargo/config.toml
@@ -125,7 +126,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ✅ Обе библиотеки подключены через dlopen (`media.rs`): audioresource_init/acquire/release и displaykeepalive + прокрутка GLib-контекста в потоке media. На эмуляторе загружаются без ошибок; звонок и гашение экрана проверяются на устройстве. |
 | 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ✅ Общий `src/mpris.rs` поднимает `org.mpris.MediaPlayer2.yamusic_rs`: свойства Identity/DesktopEntry/PlaybackStatus/Metadata/Position/Volume, методы Play/Pause/PlayPause/Next/Previous/Seek/SetPosition, сигналы. Проверено `dbus-send` на эмуляторе. |
 | 0.9 | `open_url` (ya.ru/device), сеть/rustls в Sailjail, шрифты `assets.rs` + fontique (кириллица) | вход и шрифты работают | ⏳ Шрифты и кириллица работают. `open_url` теперь вызывает интент `OpenURI` через `ru.omp.RuntimeManager` (`requestData[\"uri\"]`), как Aurora WebView. В эмуляторе нет браузера/обработчика, поэтому возвращается `Operation failed`; на устройстве проверить. Резервные `xdg-open`/`gio` в Sailjail дают EACCES. Сеть/rustls не проверены. |
-| 0.10 | Минимальный RPM: spec, desktop, иконки, manifest, подпись, `rpm-validator` | пакет ставится и запускается | ✅ RPM собран через PSDK rpmbuild, подписан regular-ключом, `rpm-validator -p regular` пройден, установлен и запущен на эмуляторе. |
+| 0.10 | Минимальный RPM: spec, desktop, иконки, manifest, подпись, `rpm-validator` | пакет ставится и запускается | ✅ RPM собран через PSDK rpmbuild, подписан regular-ключом, `rpm-validator -p regular` пройден, установлен и запущен на эмуляторе и на реальном TrustPhone T1 (Aurora 5.2.2.110). |
 
 **DoD:** на эмуляторе работает окно Slint с текстовым полем и Maliit, играет тестовый
 трек, пакет проходит валидатор. По итогам обновляются разделы 2 и 6 (риски).
@@ -229,8 +230,39 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 
 Открытые вопросы: бенчмарк рендерера (0.5, отложен до появления экрана
 плеера), открытие ссылки и сеть/rustls на устройстве (0.9), поведение
-audioresource/keepalive на реальном телефоне. CI `aurora-check` на GitHub
-(check/clippy/test) — зелёный.
+audioresource/keepalive, MPRIS и звук на реальном телефоне. CI `aurora-check`
+на GitHub (check/clippy/test) — зелёный.
+
+### Журнал выполнения (2026-11-27, реальное устройство)
+
+Проверка на TrustPhone T1: Aurora 5.2.2.110, aarch64, RPM 1.1.9-10.
+«Не запускается» выглядело так: показывается splash, затем приложение уходит
+на домашний экран и остаётся обложкой.
+
+1. Пакет ставится через APM (`ru.omp.APM.Install`). `rpm -q` его не видит — это
+   нормально для APM: файлы лежат в `/opt/app/ru.lifeteo.yamusicrs/<ver>/`.
+2. `journalctl --namespace=apps` (с 5.2.1 логи песочницы отдельные) показал,
+   что процесс жив и получает `Surface entered`; `runtime-manager-tool Control
+   start` запускает приложение, но состояние `Inactive`.
+3. Причина 1 — окно не связано с приложением: Slint не выставляет Wayland
+   `app_id`. Добавлен `slint::set_xdg_app_id()` (значение из `AURORA_APP_ID`,
+   fallback `ru.lifeteo.yamusicrs`) до показа окна.
+4. Причина 2 — первый кадр не доходит до композитора: splash висит до
+   таймаута, приложение уходит в фон. В `lib.rs` первые 9 секунд таймер UI
+   вызывает `request_redraw()`.
+5. Причина 3 — форк `winit` жёстко ставил `LandscapeOrientation` и
+   `set_buffer_transform(self.transform)`. На портретном экране transform=1,
+   поэтому готовый портретный UI поворачивался боком. В `vendor/winit`
+   оставлены `PortraitOrientation` и `set_buffer_transform(Normal)`.
+6. Проверено скриншотом lipstick (`org.nemomobile.lipstick.saveScreenshot`):
+   окно 720×1600, портрет, на весь экран, статус-бар не перекрывает контент;
+   `State: Active`, обложка не появляется. Для статус-бара добавлен
+   `Chrome.top-inset` (44 px только на aarch64).
+7. `winit` теперь лежит в `aurora/vendor/winit`: `cross` собирает
+   git-зависимости из своего кэша и правку checkout'а не видит.
+
+Следующее на устройстве: MPRIS/звук, звонок и keepalive, `open_url`,
+сеть/rustls.
 
 ### Фаза 2 — MVP (4–6 недель)
 

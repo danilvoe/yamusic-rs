@@ -9,7 +9,9 @@ publish = false
 
 # Отдельное рабочее пространство: корневой Cargo.toml/lock не трогаем,
 # чтобы форк winit не попал в Windows/Linux/Android-сборки.
+# vendor/winit — локальная копия форка со своим workspace.
 [workspace]
+exclude = ["vendor/winit", "vendor/winit/dpi"]
 
 [lib]
 name = "yamusic"
@@ -69,7 +71,10 @@ inherits = "release"
 lto = false
 codegen-units = 16
 
-# Форк winit с wl_shell и Maliit. Ревизия зафиксирована, ветка не используется:
-# обновление только осознанно, вместе с проверкой на эмуляторе/устройстве.
+# Форк winit с wl_shell и Maliit, зафиксированный в vendor/winit
+# (897ac8db579a7df425baaffd185267744b397293) с одним изменением:
+# content orientation = Portrait вместо зашитого Landscape, иначе на телефоне
+# портретный UI показывается боком. Копия в репозитории нужна, потому что
+# cross собирает git-зависимости из своего кэша и правку кэша не видит.
 [patch.crates-io]
-winit = { git = "https://github.com/lmaxyz/winit", rev = "897ac8db579a7df425baaffd185267744b397293" }
+winit = { path = "vendor/winit" }
