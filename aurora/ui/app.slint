@@ -11,7 +11,14 @@ export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
     in-out property <image> cover;
+    // Крупная обложка для полноэкранного плеера: отдельный кэш, чтобы мини-
+    // плеер не тянул большие картинки.
+    in-out property <image> cover-big;
     in-out property <bool> has-track: false;
+    in-out property <bool> liked: false;
+    // 0 — выключен, 1 — повтор всех, 2 — повтор одного.
+    in-out property <int> repeat: 0;
+    in-out property <bool> shuffle: false;
     // Нажали «Мою волну», но новый трек ещё не пришёл.
     in-out property <bool> wave-starting: false;
     in-out property <bool> playing: false;
@@ -31,6 +38,8 @@ export global Now {
     callback like();
     callback share();
     callback seek(float);
+    callback toggle-repeat();
+    callback toggle-shuffle();
     callback set-quality(int);
     callback start-timer(int, bool);
     callback stop-timer();
@@ -400,6 +409,8 @@ component MiniPlayer inherits Rectangle {
     height: 66px;
     background: #16161b;
 
+    callback open();
+
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -484,6 +495,14 @@ component MiniPlayer inherits Rectangle {
         }
     }
 
+    // Тап по левой части плашки открывает полноэкранный плеер; кнопки справа
+    // остаются отдельными.
+    TouchArea {
+        width: parent.width - 104px;
+        height: parent.height;
+        clicked => { root.open(); }
+    }
+
     Rectangle {
         x: 0;
         y: parent.height - 2px;
@@ -530,9 +549,304 @@ component NavButton inherits Rectangle {
     }
 }
 
+component ToggleButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 52px;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 0px;
+        Text {
+            text: root.icon;
+            color: root.active ? #ffcc00 : #f5f5f7;
+            font-size: 22px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? #ffcc00 : #8e8e96;
+            font-size: 10px;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Полноэкранный плеер поверх страниц и нижней навигации. Отдельного окна нет:
+// слой растянут по окну `App` и закрывается кнопкой «Назад».
+component PlayerOverlay inherits Rectangle {
+    callback close();
+
+    background: #0d0d10;
+
+    // Слой непрозрачный: пустые места не должны пропускать тапы к страницам под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    // Квадрат обложки: на 360×800 это 288 px, на большом экране — до 420 px.
+    property <length> cover-size: min(root.width - 48px, max(140px, root.height * 0.36), 420px);
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 20px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: back-ta.pressed ? #2e2e36 : #17171c;
+                Text {
+                    text: "‹  Назад";
+                    color: #f5f5f7;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                back-ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 208px;
+                height: parent.height;
+                text: Now.source;
+                color: #8e8e96;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            height: root.cover-size;
+            background: transparent;
+
+            Rectangle {
+                x: (parent.width - root.cover-size) / 2;
+                width: root.cover-size;
+                height: root.cover-size;
+                border-radius: 18px;
+                background: #17171c;
+                clip: true;
+
+                Text {
+                    text: "♪";
+                    color: #2e2e36;
+                    font-size: 96px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Now.cover-big;
+                    image-fit: cover;
+                }
+            }
+        }
+
+        Text {
+            text: Now.title;
+            color: #f5f5f7;
+            font-size: 23px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: elide;
+        }
+        Text {
+            text: Now.artists;
+            color: #8e8e96;
+            font-size: 14px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            height: 36px;
+            background: transparent;
+
+            seek-area := TouchArea {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                property <float> drag: clamp(self.mouse-x / self.width, 0, 1);
+                property <float> shown: self.pressed ? self.drag : Now.progress;
+
+                Rectangle {
+                    y: 17px;
+                    width: parent.width;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #2e2e36;
+                }
+                Rectangle {
+                    y: 17px;
+                    width: parent.width * seek-area.shown;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffcc00;
+                }
+                Rectangle {
+                    x: clamp(parent.width * seek-area.shown - 7px, 0px, parent.width - 14px);
+                    y: 12px;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: #ffcc00;
+                }
+
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.up {
+                        Now.seek(self.drag);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 18px;
+            background: transparent;
+
+            Text {
+                x: 0;
+                width: parent.width;
+                text: Now.position-text;
+                color: #8e8e96;
+                font-size: 12px;
+            }
+            Text {
+                x: 0;
+                width: parent.width;
+                text: Now.duration-text;
+                color: #8e8e96;
+                font-size: 12px;
+                horizontal-alignment: right;
+            }
+        }
+
+        Rectangle {
+            height: 78px;
+            background: transparent;
+
+            Rectangle {
+                x: parent.width / 2 - 106px;
+                y: 13px;
+                width: 52px;
+                height: 52px;
+                background: transparent;
+                Text {
+                    text: "⏮";
+                    color: #f5f5f7;
+                    font-size: 26px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { Now.prev(); }
+                }
+            }
+
+            Rectangle {
+                x: (parent.width - 72px) / 2;
+                y: 3px;
+                width: 72px;
+                height: 72px;
+                border-radius: 36px;
+                background: big-play.pressed ? #e6b800 : #ffcc00;
+                Text {
+                    text: Now.playing ? "❚❚" : "▶";
+                    color: #111111;
+                    font-size: 26px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                big-play := TouchArea {
+                    clicked => { Now.play-pause(); }
+                }
+            }
+
+            Rectangle {
+                x: parent.width / 2 + 54px;
+                y: 13px;
+                width: 52px;
+                height: 52px;
+                background: transparent;
+                Text {
+                    text: "⏭";
+                    color: #f5f5f7;
+                    font-size: 26px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { Now.next(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 52px;
+            alignment: space-around;
+
+            ToggleButton {
+                width: 96px;
+                icon: "⇄";
+                label: "Перемешать";
+                active: Now.shuffle;
+                clicked => { Now.toggle-shuffle(); }
+            }
+            ToggleButton {
+                width: 96px;
+                icon: "↻";
+                label: Now.repeat == 2 ? "Повтор: один" : Now.repeat == 1 ? "Повтор: все" : "Повтор";
+                active: Now.repeat != 0;
+                clicked => { Now.toggle-repeat(); }
+            }
+            ToggleButton {
+                width: 96px;
+                icon: Now.liked ? "♥" : "♡";
+                label: "Нравится";
+                active: Now.liked;
+                clicked => { Now.like(); }
+            }
+        }
+    }
+}
+
 export component App inherits Window {
     in-out property <int> tab: 0;
     in-out property <bool> logged-in: false;
+    in-out property <bool> player-open: false;
     in-out property <string> version: "1.1.9";
     in-out property <string> search-query: "";
     in-out property <string> login-code;
@@ -549,58 +863,84 @@ export component App inherits Window {
     callback logout();
     callback test-sound();
 
-    VerticalLayout {
-        Rectangle {
-            vertical-stretch: 1;
-            clip: true;
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #0d0d10;
 
-            if !root.logged-in: LoginScreen {
-                code: root.login-code;
-                hint: root.login-hint;
-                open-login => { root.open-login(); }
-                retry => { root.retry-login(); }
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+
+                if !root.logged-in: LoginScreen {
+                    code: root.login-code;
+                    hint: root.login-hint;
+                    open-login => { root.open-login(); }
+                    retry => { root.retry-login(); }
+                }
+
+                if root.logged-in && root.tab == 0: HomePage { play-wave => { root.play-wave(); } }
+                if root.logged-in && root.tab == 1: CollectionPage { }
+                if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
+                if root.logged-in && root.tab == 3: ProfilePage {
+                    version: root.version;
+                    logout => {
+                        root.player-open = false;
+                        root.logout();
+                    }
+                    test-sound => { root.test-sound(); }
+                }
             }
 
-            if root.logged-in && root.tab == 0: HomePage { play-wave => { root.play-wave(); } }
-            if root.logged-in && root.tab == 1: CollectionPage { }
-            if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
-            if root.logged-in && root.tab == 3: ProfilePage { version: root.version; logout => { root.logout(); } test-sound => { root.test-sound(); } }
-        }
-
-        if root.logged-in && Now.has-track: MiniPlayer { }
-        if root.logged-in: Rectangle {
-            height: 1px;
-            background: #232329;
-        }
-        if root.logged-in: Rectangle {
-            height: 56px;
-            background: #101014;
-            HorizontalLayout {
-                NavButton {
-                    label: "Главная";
-                    selected: root.tab == 0;
-                    horizontal-stretch: 1;
-                    clicked => { root.select-tab(0); }
-                }
-                NavButton {
-                    label: "Коллекция";
-                    selected: root.tab == 1;
-                    horizontal-stretch: 1;
-                    clicked => { root.select-tab(1); }
-                }
-                NavButton {
-                    label: "Поиск";
-                    selected: root.tab == 2;
-                    horizontal-stretch: 1;
-                    clicked => { root.select-tab(2); }
-                }
-                NavButton {
-                    label: "Профиль";
-                    selected: root.tab == 3;
-                    horizontal-stretch: 1;
-                    clicked => { root.select-tab(3); }
+            if root.logged-in && Now.has-track: MiniPlayer {
+                open => { root.player-open = true; }
+            }
+            if root.logged-in: Rectangle {
+                height: 1px;
+                background: #232329;
+            }
+            if root.logged-in: Rectangle {
+                height: 56px;
+                background: #101014;
+                HorizontalLayout {
+                    NavButton {
+                        label: "Главная";
+                        selected: root.tab == 0;
+                        horizontal-stretch: 1;
+                        clicked => { root.select-tab(0); }
+                    }
+                    NavButton {
+                        label: "Коллекция";
+                        selected: root.tab == 1;
+                        horizontal-stretch: 1;
+                        clicked => { root.select-tab(1); }
+                    }
+                    NavButton {
+                        label: "Поиск";
+                        selected: root.tab == 2;
+                        horizontal-stretch: 1;
+                        clicked => { root.select-tab(2); }
+                    }
+                    NavButton {
+                        label: "Профиль";
+                        selected: root.tab == 3;
+                        horizontal-stretch: 1;
+                        clicked => { root.select-tab(3); }
+                    }
                 }
             }
+        }
+
+        // Полноэкранный плеер перекрывает и контент, и навигацию. Если очередь
+        // опустела или пользователь вышел, слой исчезает сам.
+        if root.player-open && root.logged-in && Now.has-track: PlayerOverlay {
+            width: parent.width;
+            height: parent.height;
+            close => { root.player-open = false; }
         }
     }
 }
