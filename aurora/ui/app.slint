@@ -15,6 +15,15 @@ export struct Row {
     explicit: bool,
 }
 
+/// Строка плоской ленты главной: заголовок блока или элемент блока.
+export struct HomeRow {
+    heading: bool,
+    title: string,
+    subtitle: string,
+    cover: image,
+    explicit: bool,
+}
+
 export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
@@ -90,15 +99,108 @@ component Card inherits Rectangle {
     }
 }
 
+/// Строка плоской ленты: заголовок блока или трек/карточка (обложка 48 dp).
+component HomeFeedRow inherits Rectangle {
+    in property <HomeRow> item;
+    callback activate();
+
+    height: 64px;
+    background: row-ta.pressed && !root.item.heading ? #1c1c22 : transparent;
+
+    if root.item.heading: Text {
+        x: 0;
+        y: 24px;
+        width: parent.width;
+        height: 26px;
+        text: root.item.title;
+        color: #f5f5f7;
+        font-size: 18px;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.item.heading: Rectangle {
+        x: 0;
+        y: 8px;
+        width: 48px;
+        height: 48px;
+        border-radius: 8px;
+        background: #25252c;
+        clip: true;
+        Text {
+            text: "♪";
+            color: #5a5a64;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.cover;
+            image-fit: cover;
+        }
+    }
+    if !root.item.heading: Text {
+        x: 60px;
+        y: 7px;
+        width: max(0px, root.width - 94px);
+        height: 24px;
+        text: root.item.title;
+        color: #f5f5f7;
+        font-size: 15px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.item.heading: Text {
+        x: 60px;
+        y: 31px;
+        width: max(0px, root.width - 94px);
+        height: 22px;
+        text: root.item.subtitle;
+        color: #8e8e96;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.item.heading && root.item.explicit: Rectangle {
+        x: root.width - 34px;
+        y: 23px;
+        width: 26px;
+        height: 18px;
+        border-radius: 4px;
+        background: #2e2e36;
+        Text {
+            text: "18+";
+            color: #b9b9c2;
+            font-size: 10px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    row-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: !root.item.heading;
+        clicked => { root.activate(); }
+    }
+}
+
 component HomePage inherits Rectangle {
+    in property <[HomeRow]> rows;
+    in property <bool> loading: false;
+    in property <string> error: "";
     callback play-wave();
+    callback activate(int);
+    callback retry();
 
     VerticalLayout {
         padding-left: 18px;
         padding-right: 18px;
-        padding-bottom: 18px;
+        padding-bottom: 8px;
         padding-top: 28px + Chrome.top-inset;
-        spacing: 14px;
+        spacing: 12px;
 
         Text {
             text: "Добрый день";
@@ -126,19 +228,43 @@ component HomePage inherits Rectangle {
             enabled: !Now.wave-starting;
             clicked => { root.play-wave(); }
         }
-        Card {
-            heading: "Недавнее";
-            text: "История прослушивания подтянется из общего src/history.rs.";
+        Text {
+            visible: root.loading || root.error != "" || root.rows.length == 0;
+            text: root.loading
+                ? "Загружаем главную…"
+                : root.error != ""
+                    ? root.error
+                    : "На главной пока пусто";
+            color: root.error != "" ? #ff8a80 : #8e8e96;
+            font-size: 13px;
+            wrap: word-wrap;
         }
-        Rectangle {
-            vertical-stretch: 1;
-            background: transparent;
+        if root.error != "": Rectangle {
+            width: 140px;
+            height: 38px;
+            border-radius: 19px;
+            background: retry-ta.pressed ? #2e2e36 : #17171c;
             Text {
-                text: "♪";
-                color: #2e2e36;
-                font-size: 120px;
+                text: "Повторить";
+                color: #f5f5f7;
+                font-size: 13px;
+                font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+            retry-ta := TouchArea {
+                clicked => { root.retry(); }
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, root.rows.length * 64px);
+            for row[i] in root.rows: HomeFeedRow {
+                width: parent.width;
+                y: i * 64px;
+                item: row;
+                activate => { root.activate(i); }
             }
         }
     }
@@ -1230,6 +1356,9 @@ export component App inherits Window {
     in-out property <bool> collection-waiting: false;
     in-out property <bool> collection-detail: false;
     in-out property <string> collection-title: "";
+    in-out property <[HomeRow]> home-rows;
+    in-out property <bool> home-loading: false;
+    in-out property <string> home-error: "";
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
 
@@ -1245,6 +1374,8 @@ export component App inherits Window {
     callback collection-play(int);
     callback collection-back();
     callback collection-retry();
+    callback home-activate(int);
+    callback home-retry();
     callback open-url(string);
     callback open-login();
     callback retry-login();
@@ -1271,7 +1402,14 @@ export component App inherits Window {
                     retry => { root.retry-login(); }
                 }
 
-                if root.logged-in && root.tab == 0: HomePage { play-wave => { root.play-wave(); } }
+                if root.logged-in && root.tab == 0: HomePage {
+                    rows: root.home-rows;
+                    loading: root.home-loading;
+                    error: root.home-error;
+                    play-wave => { root.play-wave(); }
+                    activate(index) => { root.home-activate(index); }
+                    retry => { root.home-retry(); }
+                }
                 if root.logged-in && root.tab == 1: CollectionPage {
                     segment: root.collection-segment;
                     rows: root.collection-rows;
