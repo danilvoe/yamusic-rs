@@ -67,6 +67,7 @@ mod tags;
 mod ynison;
 
 mod collection;
+mod home;
 mod intents;
 #[allow(dead_code)]
 mod media;
@@ -327,8 +328,9 @@ fn start_login(ui: &App, player: Player) {
     ui.set_login_hint("Получаем код…".into());
 
     let weak = ui.as_weak();
-    // Плеер нужен коллекции в UI-колбэке после входа: клонируем до `move`.
+    // Плеер нужен коллекции и главной в UI-колбэке после входа: клонируем до `move`.
     let collection_player = player.clone();
+    let home_player = player.clone();
     std::thread::Builder::new()
         .name("login".into())
         .spawn(move || {
@@ -372,7 +374,9 @@ fn start_login(ui: &App, player: Player) {
                                 let api = Arc::new(api::Api::new(&access));
                                 let images = IMAGES.with(|i| i.clone());
                                 search::start(&ui, api.clone(), images.clone());
+                                home::start(&ui, api.clone(), images.clone(), home_player);
                                 collection::start(&ui, api, images, collection_player);
+                                home::ensure_loaded();
                                 ui.set_logged_in(true);
                             }
                         });
@@ -430,7 +434,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let api = Arc::new(api::Api::new(&token));
         let images = IMAGES.with(|i| i.clone());
         search::start(&ui, api.clone(), images.clone());
+        home::start(&ui, api.clone(), images.clone(), player.clone());
         collection::start(&ui, api, images, player.clone());
+        home::ensure_loaded();
         ui.set_logged_in(true);
         player.send(Cmd::Login(token));
     } else {
@@ -579,6 +585,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if ui.get_tab() == 1 {
                 collection::ensure_loaded();
             }
+            if ui.get_tab() == 0 {
+                home::ensure_loaded();
+            }
         });
     }
 
@@ -588,6 +597,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.set_tab(tab.clamp(0, 3));
             if ui.get_tab() == 1 {
                 collection::ensure_loaded();
+            }
+            if ui.get_tab() == 0 {
+                home::ensure_loaded();
             }
         }
     });
@@ -644,6 +656,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_collection_play(collection::play);
     ui.on_collection_back(collection::back);
     ui.on_collection_retry(collection::retry);
+    ui.on_home_activate(home::activate);
+    ui.on_home_retry(home::retry);
 
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
@@ -669,6 +683,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.global::<Now>().set_wave_starting(false);
             search::clear();
             collection::clear();
+            home::clear();
             player.send(Cmd::Logout);
             let mut cfg = config::Config::load();
             if let Some(token) = cfg.token.clone() {
