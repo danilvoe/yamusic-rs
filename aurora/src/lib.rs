@@ -76,8 +76,9 @@ mod sys;
 mod tone;
 
 use config::log;
-use player::{Cmd, Player};
-use slint::ComponentHandle;
+use player::{Cmd, Player, Source, Status};
+use slint::{ComponentHandle, Image};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -86,6 +87,105 @@ slint::include_modules!();
 /// Номер попытки входа: старый поток опроса не должен перебить новый код или
 /// вернуть пользователя в аккаунт после выхода.
 static LOGIN_GEN: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Кэш обложек создаётся на UI-потоке: внутри `Images` есть thread-local.
+    static IMAGES: images::Images = images::Images::new(true);
+    /// Трек, для которого сейчас загружается обложка: поздний ответ старого
+    /// трека не должен перерисовать новый.
+    static COVER_TRACK: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn time(sec: f32) -> String {
+    let s = sec.max(0.0).round() as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Перенести состояние общего плеера в Slint: заголовок, обложку, прогресс,
+/// статус подключения и источник.
+fn sync_now(ui: &App, player: &Player) {
+    let s = player.state();
+    let now = ui.global::<Now>();
+    now.set_playing(s.playing);
+    now.set_loading(s.loading);
+    now.set_has_track(s.track.is_some());
+    // Новый трек начал грузиться или запрос волны упал — индикатор больше не нужен.
+    if now.get_wave_starting() && (s.loading || matches!(s.status, Status::Failed(_))) {
+        now.set_wave_starting(false);
+    }
+    now.set_progress(if s.duration > 0.0 { (s.position / s.duration).clamp(0.0, 1.0) } else { 0.0 });
+    now.set_position_text(time(s.position).into());
+    now.set_duration_text(time(s.duration).into());
+    now.set_source(
+        match &s.source {
+            Source::Wave => "Моя волна",
+            Source::Seed { header, .. } => header.as_str(),
+            Source::List { title, .. } => title.as_str(),
+        }
+        .into(),
+    );
+    let status = match &s.status {
+        Status::LoggedOut => "",
+        Status::Connecting => "Подключаемся…",
+        Status::Ready if s.track.is_none() => "Можно включить «Мою волну»",
+        Status::Ready => "",
+        Status::Failed(e) => e.as_str(),
+    };
+    let status = s.error.as_ref().map(|(e, _)| e.as_str()).unwrap_or(status);
+    now.set_status(status.into());
+
+    match &s.track {
+        Some(track) => {
+            now.set_title(track.title.clone().into());
+            now.set_artists(track.artists.clone().into());
+            let changed = COVER_TRACK.with(|id| {
+                let mut id = id.borrow_mut();
+                if *id == track.id {
+                    false
+                } else {
+                    *id = track.id.clone();
+                    true
+                }
+            });
+            if changed {
+                now.set_cover(Image::default());
+                let px = (96.0 * ui.window().scale_factor()).round().max(1.0) as u32;
+                if let Some(url) = track.cover_url(px) {
+                    let weak = ui.as_weak();
+                    let id = track.id.clone();
+                    IMAGES.with(|images| {
+                        images.get(&url, px, move |img| {
+                            let current = COVER_TRACK.with(|c| c.borrow().clone());
+                            if current != id {
+                                return;
+                            }
+                            if let Some(ui) = weak.upgrade() {
+                                ui.global::<Now>().set_cover(img.clone());
+                            }
+                        })
+                    });
+                }
+            }
+        }
+        None => {
+            let had = COVER_TRACK.with(|id| {
+                let mut id = id.borrow_mut();
+                let had = !id.is_empty();
+                id.clear();
+                had
+            });
+            if had {
+                now.set_title("Ничего не играет".into());
+                now.set_artists("".into());
+                now.set_cover(Image::default());
+            }
+        }
+    }
+}
 
 fn set_login_screen(weak: &slint::Weak<App>, gen: u64, code: String, hint: String) {
     let weak = weak.clone();
@@ -105,6 +205,7 @@ fn set_login_screen(weak: &slint::Weak<App>, gen: u64, code: String, hint: Strin
 fn start_login(ui: &App, player: Player) {
     let gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     ui.set_logged_in(false);
+    ui.global::<Now>().set_wave_starting(false);
     ui.set_login_code("".into());
     ui.set_login_hint("Получаем код…".into());
 
@@ -167,6 +268,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     log("aurora: run()");
 
     let ui = App::new()?;
+    // Кэш обложек (и его потоки) создаём сразу на UI-потоке, а не из таймера.
+    IMAGES.with(|_| ());
     // Аврора связывает окно с .desktop по Wayland app_id. Slint сам его не
     // выставляет, и без этого окно считается чужим: приложение запускается,
     // но остаётся обложкой на домашнем экране и не открывается на весь экран.
@@ -186,9 +289,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // На телефоне окно занимает весь экран; на эмуляторе это просто 360×800.
     ui.window().set_fullscreen(true);
 
-    // Плеер живёт в своём потоке. Входа пока нет, поэтому он простаивает, но
-    // MPRIS и системные ресурсы уже подключаются как на устройстве.
+    // Плеер живёт в своём потоке; MPRIS и системные ресурсы подключаются сразу,
+    // ещё до входа в аккаунт.
     let player = Player::spawn(std::sync::Arc::new(|| {}));
+    // Громкость на телефоне задают системные кнопки; свой ползунок не нужен.
+    player.send(Cmd::Volume(1.0));
     media::start(player.clone());
     log("aurora: media запущен");
 
@@ -264,17 +369,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 ui.window().request_redraw();
             }
             ticks += 1;
-            let s = player.state();
-            let now = ui.global::<Now>();
-            now.set_playing(s.playing);
-            now.set_loading(s.loading);
-            if let Some(track) = &s.track {
-                now.set_title(track.title.clone().into());
-                now.set_artists(track.artists.clone().into());
-            }
-            if s.duration > 0.0 {
-                now.set_progress((s.position / s.duration).clamp(0.0, 1.0));
-            }
+            sync_now(&ui, &player);
         });
     }
 
@@ -284,6 +379,27 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.set_tab(tab.clamp(0, 3));
         }
     });
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_play_wave(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.global::<Now>().get_wave_starting() {
+                return;
+            }
+            if player.state().status != Status::Ready {
+                log("плеер: аккаунт ещё не готов");
+                ui.global::<Now>().set_status("Подключаемся…".into());
+                return;
+            }
+            log("плеер: моя волна");
+            ui.global::<Now>().set_wave_starting(true);
+            player.send(Cmd::Wave(Source::Wave));
+            // `Cmd::Wave` только наполняет очередь; играть начинает `Resume`.
+            player.send(Cmd::Resume);
+        });
+    }
 
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
@@ -306,6 +422,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             // Старый поток опроса не должен вернуть аккаунт после выхода.
             LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
+            ui.global::<Now>().set_wave_starting(false);
             player.send(Cmd::Logout);
             let mut cfg = config::Config::load();
             if let Some(token) = cfg.token.clone() {

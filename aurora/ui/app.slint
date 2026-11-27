@@ -11,6 +11,9 @@ export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
     in-out property <image> cover;
+    in-out property <bool> has-track: false;
+    // Нажали «Мою волну», но новый трек ещё не пришёл.
+    in-out property <bool> wave-starting: false;
     in-out property <bool> playing: false;
     in-out property <bool> loading: false;
     in-out property <float> progress: 0.0;
@@ -36,9 +39,11 @@ export global Now {
 component Card inherits Rectangle {
     in property <string> heading;
     in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
     height: 92px;
     border-radius: 18px;
-    background: #17171c;
+    background: card-ta.pressed ? #202027 : #17171c;
 
     VerticalLayout {
         padding: 16px;
@@ -56,9 +61,15 @@ component Card inherits Rectangle {
             wrap: word-wrap;
         }
     }
+    card-ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
 }
 
 component HomePage inherits Rectangle {
+    callback play-wave();
+
     VerticalLayout {
         padding-left: 18px;
         padding-right: 18px;
@@ -73,14 +84,24 @@ component HomePage inherits Rectangle {
             font-weight: 700;
         }
         Text {
-            text: "Главная: лендинг, рекомендации и «Моя волна» появятся в фазе 2.";
+            text: Now.wave-starting
+                ? "Включаем «Мою волну»…"
+                : Now.has-track
+                    ? (Now.playing ? "Играет: " : "На паузе: ") + Now.title
+                    : Now.loading
+                        ? "Загружаем трек…"
+                        : Now.status == "" ? "Нажмите «Моя волна», чтобы начать." : Now.status;
             color: #8e8e96;
             font-size: 13px;
             wrap: word-wrap;
         }
         Card {
             heading: "Моя волна";
-            text: "Сессии ротора, настройки волны и градиентный фон — фаза 3.";
+            text: Now.has-track
+                ? Now.source + " · " + Now.title
+                : "Поток рекомендаций Яндекса. Нажмите, чтобы включить.";
+            enabled: !Now.wave-starting;
+            clicked => { root.play-wave(); }
         }
         Card {
             heading: "Недавнее";
@@ -464,6 +485,7 @@ component MiniPlayer inherits Rectangle {
     }
 
     Rectangle {
+        x: 0;
         y: parent.height - 2px;
         width: parent.width * Now.progress;
         height: 2px;
@@ -520,6 +542,7 @@ export component App inherits Window {
     background: #0d0d10;
 
     callback select-tab(int);
+    callback play-wave();
     callback open-url(string);
     callback open-login();
     callback retry-login();
@@ -538,13 +561,13 @@ export component App inherits Window {
                 retry => { root.retry-login(); }
             }
 
-            if root.logged-in && root.tab == 0: HomePage { }
+            if root.logged-in && root.tab == 0: HomePage { play-wave => { root.play-wave(); } }
             if root.logged-in && root.tab == 1: CollectionPage { }
             if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
             if root.logged-in && root.tab == 3: ProfilePage { version: root.version; logout => { root.logout(); } test-sound => { root.test-sound(); } }
         }
 
-        if root.logged-in: MiniPlayer { }
+        if root.logged-in && Now.has-track: MiniPlayer { }
         if root.logged-in: Rectangle {
             height: 1px;
             background: #232329;
