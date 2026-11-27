@@ -76,7 +76,7 @@ mod sys;
 mod tone;
 
 use config::log;
-use player::{Cmd, Player, Source, Status};
+use player::{Cmd, Player, Repeat, Source, Status};
 use slint::{ComponentHandle, Image};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -94,6 +94,9 @@ thread_local! {
     /// Трек, для которого сейчас загружается обложка: поздний ответ старого
     /// трека не должен перерисовать новый.
     static COVER_TRACK: RefCell<String> = const { RefCell::new(String::new()) };
+    /// То же для крупной обложки полноэкранного плеера: свой запрос и свой
+    /// сторож, чтобы 600 px не подменяли картинку мини-плеера.
+    static COVER_BIG_TRACK: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn time(sec: f32) -> String {
@@ -140,6 +143,13 @@ fn sync_now(ui: &App, player: &Player) {
     };
     let status = s.error.as_ref().map(|(e, _)| e.as_str()).unwrap_or(status);
     now.set_status(status.into());
+    now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
+    now.set_repeat(match s.repeat {
+        Repeat::Off => 0,
+        Repeat::All => 1,
+        Repeat::One => 2,
+    });
+    now.set_shuffle(s.shuffle);
 
     match &s.track {
         Some(track) => {
@@ -173,9 +183,48 @@ fn sync_now(ui: &App, player: &Player) {
                     });
                 }
             }
+
+            // Крупная обложка для полноэкранного плеера: отдельный размер,
+            // запись в кэше и сторож поздних ответов.
+            let big_changed = COVER_BIG_TRACK.with(|id| {
+                let mut id = id.borrow_mut();
+                if *id == track.id {
+                    false
+                } else {
+                    *id = track.id.clone();
+                    true
+                }
+            });
+            if big_changed {
+                now.set_cover_big(Image::default());
+                // 600 px хватает и на 288-логических точках при scale 2, и на
+                // большом экране; фиксированный размер не раздувает кэш.
+                let px = 600u32;
+                if let Some(url) = track.cover_url(px) {
+                    let weak = ui.as_weak();
+                    let id = track.id.clone();
+                    IMAGES.with(|images| {
+                        images.get(&url, px, move |img| {
+                            let current = COVER_BIG_TRACK.with(|c| c.borrow().clone());
+                            if current != id {
+                                return;
+                            }
+                            if let Some(ui) = weak.upgrade() {
+                                ui.global::<Now>().set_cover_big(img.clone());
+                            }
+                        })
+                    });
+                }
+            }
         }
         None => {
             let had = COVER_TRACK.with(|id| {
+                let mut id = id.borrow_mut();
+                let had = !id.is_empty();
+                id.clear();
+                had
+            });
+            let had_big = COVER_BIG_TRACK.with(|id| {
                 let mut id = id.borrow_mut();
                 let had = !id.is_empty();
                 id.clear();
@@ -185,6 +234,9 @@ fn sync_now(ui: &App, player: &Player) {
                 now.set_title("Ничего не играет".into());
                 now.set_artists("".into());
                 now.set_cover(Image::default());
+            }
+            if had_big {
+                now.set_cover_big(Image::default());
             }
         }
     }
@@ -341,6 +393,50 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if s.duration > 0.0 {
                 player.seek(value.clamp(0.0, 1.0) * s.duration);
             }
+        });
+    }
+
+    {
+        let player = player.clone();
+        ui.global::<Now>().on_like(move || {
+            let Some(track) = player.state().track.clone() else { return };
+            log(format!("плеер: лайк {}", track.title));
+            player.send(Cmd::LikeTrack(track, None));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.global::<Now>().on_toggle_repeat(move || {
+            let next = match player.state().repeat {
+                Repeat::Off => Repeat::All,
+                Repeat::All => Repeat::One,
+                Repeat::One => Repeat::Off,
+            };
+            player.send(Cmd::Repeat(next));
+            // Не ждём тика 300 мс: подсветка кнопки переключается сразу.
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Now>().set_repeat(match next {
+                    Repeat::Off => 0,
+                    Repeat::All => 1,
+                    Repeat::One => 2,
+                });
+            }
+            log(format!("плеер: повтор {next:?}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.global::<Now>().on_toggle_shuffle(move || {
+            let on = !player.state().shuffle;
+            player.send(Cmd::Shuffle(on));
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Now>().set_shuffle(on);
+            }
+            log(format!("плеер: перемешивание {on}"));
         });
     }
 
