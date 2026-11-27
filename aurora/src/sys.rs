@@ -24,25 +24,17 @@ pub fn init() {
     }
 }
 
-/// Эмулятор Авроры рисует композитор в 2x через QT_QPA_EGLFS_SCALE, но
-/// Wayland output при этом сообщает scale 1. Без поправки Slint считает
-/// 720×1600 логическими пикселями и рисует интерфейс вдвое мельче.
-///
-/// Файл с QT_QPA_EGLFS_SCALE в песочницу приложения не пробрасывается,
-/// поэтому узнаём эмулятор по hostname. На реальном устройстве остаётся
-/// scale от композитора; если конкретная панель соврёт, добавим калибровку.
+/// Панель 720×1600 и эмулятор, и TrustPhone отдают в Wayland scale 1, хотя
+/// рисуют в 2x (эмулятор через QT_QPA_EGLFS_SCALE, телефон — физической
+/// плотностью). Slint без поправки считает 720×1600 логическими пикселями,
+/// и интерфейс выходит вдвое мельче, чем на эмуляторе. Задаём scale 2, как у
+/// эмуляторного стенда; переменная окружения по-прежнему может переопределить.
 pub fn apply_scale_override() {
     if std::env::var_os("SLINT_SCALE_FACTOR").is_some() {
         return;
     }
-    // Песочница прячет /etc/hostname, DMI и /proc/sys/kernel/hostname, а
-    // Wayland output эмулятора сообщает scale 1 при EGLFS scale 2. Целевое
-    // устройство — aarch64, поэтому x86_64-сборка считается эмулятором.
-    // На реальном x86_64-устройстве понадобится калибровка.
-    if cfg!(target_arch = "x86_64") {
-        std::env::set_var("SLINT_SCALE_FACTOR", "2");
-        eprintln!("yamusic: scale override = 2 (x86_64 emulator)");
-    }
+    std::env::set_var("SLINT_SCALE_FACTOR", "2");
+    eprintln!("yamusic: scale override = 2 (720×1600 panel)");
 }
 
 pub fn audio_identity() {

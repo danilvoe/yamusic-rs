@@ -1139,6 +1139,12 @@ component PlayerOverlay inherits Rectangle {
         background: #0d0d10;
         clip: true;
 
+        // Панель непрозрачная: пустые тапы не должны попадать в плеер под ней.
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+        }
+
         VerticalLayout {
             width: parent.width;
             height: parent.height;

@@ -407,9 +407,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     intents::start(app_id.clone());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // На реальном устройстве окно рисуется под системным статус-баром.
-    // На эмуляторе системной панели нет, оставляем 0.
+    // На эмуляторе системной панели нет, оставляем 0. Панель занимает 44
+    // физических пикселя, а Slint работает в логических: делим на scale.
+    let scale = ui.window().scale_factor().max(1.0);
     ui.global::<Chrome>()
-        .set_top_inset(if cfg!(target_arch = "aarch64") { 44.0 } else { 0.0 });
+        .set_top_inset(if cfg!(target_arch = "aarch64") { 44.0 / scale } else { 0.0 });
     // На телефоне окно занимает весь экран; на эмуляторе это просто 360×800.
     ui.window().set_fullscreen(true);
 
@@ -694,9 +696,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let window = ui.window();
             let size = window.size();
             log(format!(
-                "aurora: окно {}x{}, visible={}, fullscreen={}",
+                "aurora: окно {}x{}, scale={}, visible={}, fullscreen={}",
                 size.width,
                 size.height,
+                window.scale_factor(),
                 window.is_visible(),
                 window.is_fullscreen()
             ));
