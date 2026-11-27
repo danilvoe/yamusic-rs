@@ -549,7 +549,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
 
     ui.on_collection_select(collection::segment);
-    ui.on_collection_open(collection::open_playlist);
+    ui.on_collection_open(collection::open);
     ui.on_collection_play(collection::play);
     ui.on_collection_back(collection::back);
     ui.on_collection_retry(collection::retry);
