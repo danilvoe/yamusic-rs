@@ -23,6 +23,8 @@ MPRIS и системные ресурсы Авроры подключены; в
   (по умолчанию в `~/AuroraProject`), `rpmsign-external` и `rpm-validator` из
   Platform SDK.
 - Для установки в эмулятор: `audb` (`cargo install audb-client --version 0.4.2 --locked`).
+- Docker для aarch64: `cross` собирает образ из `Dockerfile.aarch64`
+  (Ubuntu 22.04, GCC 12, clang/ninja/python3) и собирает Skia из исходников.
 
 ## Сборка
 
@@ -55,6 +57,15 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
 по умолчанию — `~/AuroraProject/regular_key.pem` и `regular_cert.pem`,
 переопределяются через `AURORA_KEY`/`AURORA_CERT`.
 
+Для aarch64 первый прогон собирает Skia из исходников (~15–20 минут). Кросс-
+артефакты кладутся в `target-cross-<arch>`, отдельно от нативных `target/`:
+host-бинарники, собранные в контейнере со старой glibc, нельзя переиспользовать
+на хосте и наоборот.
+
+Рендерер на устройстве — `renderer-skia` (дефолтная фича `skia`). В CI и для
+быстрых проверок на хосте используется программный рендерер:
+`--no-default-features --features software` — Skia при этом не собирается.
+
 `cross` монтирует в контейнер sysroot и корень репозитория (иначе не виден
 общий `../src`). В sysroot Авроры нет `alsa.pc` и dev-симлинка `libasound.so`,
 а cpal всегда ищет ALSA: `build.sh` создаёт `.cross/<arch>/pkgconfig/alsa.pc`
@@ -84,18 +95,21 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
 
 ## Проверено на устройстве
 
-TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-10:
+TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-20:
 
 - Установка через APM (`ru.omp.APM.Install`); файлы в
   `/opt/app/ru.lifeteo.yamusicrs/`.
 - Приложение открывается на весь экран (720×1600, портрет), нижняя навигация
   и мини-плеер видны; статус-бар не перекрывает контент. Проверено скриншотом
   lipstick.
+- Запуск с лончера работает после перехода на `renderer-skia` + форк
+  `glutin`: холодный запуск с иконки в меню приложений, сворачивание свайпом и
+  повторное открытие тапом по обложке дают `State: Active` и полный UI.
 - Чтобы это заработало, понадобились: Wayland `app_id`
-  (`slint::set_xdg_app_id`), `request_redraw()` первые секунды после старта и
+  (`slint::set_xdg_app_id`), `request_redraw()` первые секунды после старта,
   две правки форка winit — `PortraitOrientation` и
-  `set_buffer_transform(Normal)`. Подробности — в `AURORA_FORK.md` и журнале
-  `AURORA_PLAN.md`.
+  `set_buffer_transform(Normal)` — и Skia вместо software-рендерера.
+  Подробности — в `AURORA_FORK.md` и журнале `AURORA_PLAN.md`.
 - MPRIS, звук, звонок/keepalive, `open_url` и сеть на устройстве ещё не
   проверялись.
 
@@ -162,8 +176,9 @@ aurora/
   обработчика `x-scheme-handler/https`, поэтому возвращается `Operation failed`
   и в лог пишется резервная попытка `xdg-open`/`gio` (в Sailjail — EACCES).
   На устройстве ссылку `ya.ru/device` должен открыть браузер по умолчанию.
-- `renderer-software`: тени (`draw_box_shadow`) не рисуются, анимации волны
-  будут градиентными без GL.
+- По умолчанию — `renderer-skia`: без него окно не открывается с лончера.
+  `renderer-software` остался фичей `software` для CI/хоста; в нём тени
+  (`draw_box_shadow`) не рисуются.
 - `libasound`/`libxkbcommon` исключены из `Requires` в spec: на устройстве они
   есть, но отсутствуют в allowed-списке валидатора.
 - Масштаб: эмулятор отдаёт Wayland output со scale 1 при EGLFS scale 2, а

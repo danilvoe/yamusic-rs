@@ -27,7 +27,8 @@
 - Не править корневой `Cargo.toml` / `Cargo.lock` под Аврору: форк `winit` несовместим
   с десктопным Wayland и не должен попадать в Windows/Linux/Android-сборки и их
   воспроизводимые релизы.
-- Не тащить Skia и `glutin` без необходимости: старт с `renderer-software`.
+- Skia/`glutin` подключаются только в `aurora/`: это единственный рабочий
+  путь окна на Авроре, но он не должен влиять на десктопные сборки.
 - Не пытаться собирать RPM в публичном GitHub CI: Aurora SDK не распространяется.
 - Не делать Qt/QML-фронтенд и не полагаться на «Авроид»/Android-runtime.
 - Не блокировать релизы форка ожиданием ревью апстрима.
@@ -40,7 +41,7 @@
 | Rust-пример | `/home/lifeteo/AuroraProject/aurora-rs` (keygenqt): `cross` + sysroot, `softbuffer`, `libappdir`, D-Bus, PSDK | готовый скелет для `sys.rs` и скриптов |
 | Wayland (проверено) | `wl_shell` v1 есть, `xdg_wm_base` нет; `wl_seat` v4 (pointer/keyboard/touch); `zwp_text_input_manager_v2`; `qt_surface_extension`; output 720×1600 scale 1 при EGLFS scale 2 | нужен `lmaxyz/winit` ветка `aurora` (0.30.12); DPI на эмуляторе требует поправки |
 | IME | Maliit 0.99.1, клавиатура через D-Bus; в форке `winit` стандартный `zwp_text_input_v3` отключён | без `maliit` не будет клавиатуры для поиска/входа |
-| Рендер | upstream: `skia-software` (CPU, softbuffer). Software-рендерер Slint поддерживается winit-бэкендом; `draw_box_shadow` — заглушка | старт: `renderer-software`, без Skia и без форка `glutin` |
+| Рендер | `renderer-software` на wl_shell не выводит первый кадр под splash лончера; Qt/Skia открываются | рабочий путь: `renderer-skia` + форк `glutin` (`lmaxyz/glutin`), как в официальном шаблоне |
 | Звук | `rodio` 0.20.1 жёстко зависит от `cpal`/ALSA; `libasound` нет в allowed-списке Авроры, но на устройстве есть; документация: ALSA-программы идут в PulseAudio | MVP: cpal→ALSA→Pulse, `__requires_exclude`; запасной путь — `libpulse` |
 | Выход звука | `Output::sink()` = `Sink::new_idle()` + `mixer.add(queue)`, Sink не привязан к потоку cpal | Pulse-бэкенд пишется без правок `player.rs` (~200 строк) |
 | Токен | `config.rs` при `seal() == None` пишет токен открытым текстом с правами 0600 | достаточно своего `secret.rs`, возвращающего `None` |
@@ -121,7 +122,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | 0.2 | Проверить глобалы Wayland: `wayland-info` (`wl_shell` vs `xdg_wm_base`); какой shell-плагин грузят Qt-приложения (`grep wayland-shell-integration /proc/*/maps`) | зафиксирован факт, обновлён план | ✅ `wl_shell` v1 есть, `xdg_wm_base` нет; `wl_seat` v4 (pointer/keyboard/touch), `zwp_text_input_manager_v2`, `qt_surface_extension`, output 720×1600 scale 1. |
 | 0.3 | Минимальный Slint-проект: (а) стоковый winit, (б) `lmaxyz/winit` rev, `renderer-software` | окно, touch, DPI, ориентация | ✅ Форк winit + software: полноэкранное окно, touch, DPI-эвристика для эмулятора. Стоковый winit не подходит из-за отсутствия `xdg_wm_base`. |
 | 0.4 | Текстовое поле: Maliit (как в форке) | клавиатура появляется, resize корректный | ✅ Поле поиска получает фокус, Maliit появляется, окно перестраивается 1600 → 1129 px. |
-| 0.5 | Бенчмарк: software vs `skia-software` на 720×1280 (FPS, CPU, память) | выбран рендерер по умолчанию | ⏳ Отложен до фазы 2: в скелете нет анимаций и реального контента, `visual-fps` нечего мерить. Стартовый выбор — `renderer-software`; сравнение со `skia-software` требует кросс-сборки Skia и делается на экране плеера. |
+| 0.5 | Бенчмарк: software vs `skia` на 720×1280 (FPS, CPU, память) | выбран рендерер по умолчанию | ✅ Выбран `renderer-skia`: software-путь не открывает окно с лончера. FPS/CPU померить на экране плеера в фазе 2. |
 | 0.6 | Аудио: cpal/ALSA→Pulse; затем при необходимости `libpulse-simple` | стабильное воспроизведение | ✅ В образе нет `libasound_module_pcm_pulse.so`, поэтому `aurora/src/output.rs` говорит с PulseAudio напрямую через `libpulse-simple` (dlopen). Тестовый тон 440 Гц отыграл, поток виден в `pactl list sink-inputs`. Реальный трек — после входа (фаза 2). |
 | 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ✅ Обе библиотеки подключены через dlopen (`media.rs`): audioresource_init/acquire/release и displaykeepalive + прокрутка GLib-контекста в потоке media. На эмуляторе загружаются без ошибок; звонок и гашение экрана проверяются на устройстве. |
 | 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ✅ Общий `src/mpris.rs` поднимает `org.mpris.MediaPlayer2.yamusic_rs`: свойства Identity/DesktopEntry/PlaybackStatus/Metadata/Position/Volume, методы Play/Pause/PlayPause/Next/Previous/Seek/SetPosition, сигналы. Проверено `dbus-send` на эмуляторе. |
@@ -286,9 +287,14 @@ audioresource/keepalive, MPRIS и звук на реальном телефон�
 - Официальный шаблон (`auroraos-rs/slint-aurora-template`) использует
   `renderer-skia` + glutin (`lmaxyz/glutin`), а не `renderer-software`.
   Это единственное существенное оставшееся отличие; нужна Skia-сборка.
-- Обходной путь для проверки UI: `runtime-manager-tool Control start
-  ru.lifeteo.yamusicrs` открывает окно на весь экран. Лончерный путь на
-  Aurora 5.2.2 с wl_shell/software сломан.
+
+Итог: перешли на `renderer-skia` + форк `glutin`. На устройстве проверено:
+холодный запуск с иконки в меню приложений, сворачивание свайпом и повторное
+открытие тапом по обложке — во всех случаях `State: Active` и полноценный UI,
+чёрного экрана и splash-зависания нет. Подробности сборки Skia —
+в `AURORA_FORK.md`.
+
+- Обходной путь `runtime-manager-tool Control start` больше не нужен.
 
 ### Фаза 2 — MVP (4–6 недель)
 

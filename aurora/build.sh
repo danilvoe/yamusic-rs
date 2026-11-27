@@ -53,6 +53,7 @@ CROSS="${AURORA_CROSS:-0}"
 # Нативная сборка под ту же архитектуру — самый короткий путь к эмулятору:
 # host и гостевой Aurora x86_64 используют одну glibc 2.38.
 if [ "$ARCH" = "$(uname -m)" ] && [ "$CROSS" != "1" ]; then
+    TARGET_DIR="${ROOT}/target"
     echo "==> cargo build ($TARGET, нативно)"
     cargo build --release --target "$TARGET"
 else
@@ -84,13 +85,19 @@ Cflags: -I\${includedir}
 EOF
     AURORA_REPO_ROOT="$(dirname "$ROOT")"
     export AURORA_REPO_ROOT
+    # Отдельный target-каталог для кросс-сборки. Host-артефакты (build-скрипты,
+    # proc-macro) собираются внутри контейнера со старой glibc и не должны
+    # переиспользоваться нативными сборками на хосте (и наоборот): иначе
+    # бинарь с glibc 2.39 запускается в контейнере с glibc 2.31 и падает.
+    TARGET_DIR="${ROOT}/target-cross-${ARCH}"
+    export CARGO_TARGET_DIR="$TARGET_DIR"
     PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
     PKG_CONFIG_PATH="${CROSS_PC}/pkgconfig:$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/lib64/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
     cross build --release --target "$TARGET"
 fi
 
 mkdir -p "${ROOT}/bin/${ARCH}"
-install -m 0755 "${ROOT}/target/${TARGET}/release/yamusic-rs" "${ROOT}/bin/${ARCH}/yamusic-rs"
+install -m 0755 "${TARGET_DIR}/${TARGET}/release/yamusic-rs" "${ROOT}/bin/${ARCH}/yamusic-rs"
 echo "==> бинарник: aurora/bin/${ARCH}/yamusic-rs ($(stat -c%s "${ROOT}/bin/${ARCH}/yamusic-rs") байт)"
 
 # --- rpmbuild ---------------------------------------------------------------

@@ -21,6 +21,10 @@ fn main() {
         return;
     }
 
+    // Линкуем с sysroot Авроры: libm/libc там оформлены абсолютными путями
+    // (/lib/...), и без --sysroot линкер их не находит. Кросс-образ должен
+    // быть на glibc >= 2.34, иначе его crt-объекты требуют __libc_csu_init,
+    // которого в libc Авроры уже нет.
     println!("cargo:rustc-link-arg=--sysroot={}", sysroot.display());
     // fontconfig/freetype в sysroot ссылаются на libpng/bz2/expat/uuid, но
     // pkg-config без --static не отдаёт Libs.private. Для shared-библиотек

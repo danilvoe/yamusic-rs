@@ -1,0 +1,61 @@
+# Кросс-образ для aarch64 со Skia.
+#
+# Ubuntu 22.04 выбрана осознанно: glibc 2.35 уже не использует
+# __libc_csu_init (удалён в 2.34), поэтому crt-объекты совместимы с libc из
+# sysroot Авроры при линковке с --sysroot. GCC 11 даёт libstdc++ 6.0.29 —
+# не новее, чем 6.0.30 на устройстве. В focal (glibc 2.31) линковка с
+# sysroot Авроры падает, а в 24.04 (GCC 13) libstdc++ новее устройства.
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=UTC
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+# amd64-пакеты — из обычных зеркал, arm64 — из ports. Без [arch=...] apt
+# пытается искать arm64 в amd64-репозитории и падает.
+RUN sed -i 's/^deb /deb [arch=amd64] /' /etc/apt/sources.list && \
+    printf '%s\n' \
+        'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main universe' \
+        'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main universe' \
+        'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main universe' \
+        > /etc/apt/sources.list.d/arm64.list && \
+    dpkg --add-architecture arm64 && \
+    apt-get update && \
+    apt-get install --assume-yes --no-install-recommends \
+        build-essential \
+        gcc-12-aarch64-linux-gnu \
+        g++-12-aarch64-linux-gnu \
+        g++-12 \
+        clang \
+        ninja-build \
+        python3 \
+        python3-pip \
+        pkg-config \
+        git \
+        curl \
+        ca-certificates \
+        libfontconfig1-dev:arm64 \
+        libfreetype-dev:arm64 \
+        libdbus-1-dev:arm64 \
+        libgbm-dev:arm64 \
+        libxkbcommon-dev:arm64 && \
+    git config --global safe.directory '*' && \
+    # Skia m153 использует ranges, которые ломаются с libstdc++ 11. GCC 12
+    # даёт libstdc++ 6.0.30 — ровно как на устройстве.
+    update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 200 && \
+    update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 200 && \
+    rm -rf /var/lib/apt/lists/*
+
+# build.sh передаёт общий PKG_CONFIG_PATH с путями к sysroot Авроры.
+ENV PKG_CONFIG_ALLOW_CROSS=1
+
+# В образе только кросс-GCC 12, чтобы clang не находил заголовки libstdc++ 11
+# и не смешивал их с путями из flags() (там версия из g++ -dumpversion).
+ENV CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc-12
+ENV CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++-12
+ENV CC_aarch64-unknown-linux-gnu=aarch64-linux-gnu-gcc-12
+ENV CXX_aarch64-unknown-linux-gnu=aarch64-linux-gnu-g++-12
+
+# Заголовки arm64-пакетов лежат в /usr/include, bindgen при --target их сам
+# не ищет.
+ENV BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu=-I/usr/include

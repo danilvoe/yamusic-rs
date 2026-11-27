@@ -1,13 +1,10 @@
 # Кросс-сборка через cross. Sysroot Aurora подставляется в build.sh:
 #   PKG_CONFIG_SYSROOT_DIR=$HOME/AuroraOS/mersdk/targets/AuroraOS-5.2.0.180-<arch>.default
-# В образе нужны только инструменты компиляции и pkg-config; сами библиотеки
-# берутся из sysroot Aurora.
+# Для aarch64 используется свой образ (Dockerfile.aarch64): Skia собирается из
+# исходников и требует clang, ninja, python3 и заголовки freetype/fontconfig.
 
 [target.aarch64-unknown-linux-gnu]
-image = "ubuntu:24.04"
-pre-build = [
-    "apt-get update && apt-get install -y --no-install-recommends build-essential clang pkg-config g++-aarch64-linux-gnu",
-]
+dockerfile = "./Dockerfile.aarch64"
 
 # cross по умолчанию не пробрасывает окружение и не монтирует sysroot Aurora.
 # build.sh выставляет PKG_CONFIG_SYSROOT_DIR/PKG_CONFIG_PATH, а volumes монтирует

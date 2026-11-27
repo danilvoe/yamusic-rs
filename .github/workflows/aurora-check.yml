@@ -36,11 +36,13 @@ jobs:
         with:
           workspaces: aurora -> target
 
+      # CI проверяет программный рендерер: Skia собирается только для
+      # aarch64 на устройство и требует многогигабайтной сборки из исходников.
       - name: cargo check
-        run: cargo check --manifest-path aurora/Cargo.toml --all-targets
+        run: cargo check --manifest-path aurora/Cargo.toml --all-targets --no-default-features --features software
 
       - name: cargo clippy
-        run: cargo clippy --manifest-path aurora/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path aurora/Cargo.toml --all-targets --no-default-features --features software -- -D warnings
 
       - name: cargo test
-        run: cargo test --manifest-path aurora/Cargo.toml --release --no-fail-fast
+        run: cargo test --manifest-path aurora/Cargo.toml --release --no-default-features --features software --no-fail-fast

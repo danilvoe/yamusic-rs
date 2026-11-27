@@ -80,19 +80,33 @@
 композитора, и висит splash. В `aurora/src/lib.rs` первые 9 секунд
 запрашивается `request_redraw()` из таймера обновления UI.
 
-### Ограничение Aurora 5.2.2: запуск с лончера
+### Запуск с лончера: Skia/glutin вместо software
 
-На реальном устройстве (Aurora 5.2.2.110) запуск с иконки показывает splash,
-затем живую обложку; `RuntimeManager` считает приложение `Inactive`, повторный
-тап даёт чёрный экран. Минимальное Slint/winit-приложение с `renderer-software`
-и desktop из официального шаблона воспроизводит то же, а Qt-приложения
-открываются. В журнале: `Minimizing is not supported on wl-shell`. То есть
-проблема в оконной интеграции winit/wl_shell, а не в коде Яндекс Музыки.
+На Aurora 5.2.2 с `renderer-software` запуск с иконки давал splash → живую
+обложку и `State: Inactive`, повторный тап — чёрный экран. То же
+воспроизводилось минимальным Slint/winit-приложением, а Qt-приложения
+открывались: проблема в оконной интеграции software-пути с wl_shell.
 
-Официальный шаблон использует `renderer-skia` + glutin; это отличие ещё нужно
-проверить. Пока UI на устройстве проверяется через
-`runtime-manager-tool Control start ru.lifeteo.yamusicrs` — так окно
-открывается на весь экран.
+Рабочее решение — как в официальном шаблоне: `renderer-skia` + форк
+`glutin` (`lmaxyz/glutin`, ветка `aurora_device_fix`). На устройстве
+проверены холодный запуск с иконки, сворачивание и повторное открытие из
+обложки — везде `Active` и полный UI.
+
+Особенности сборки Skia (`aurora/Dockerfile.aarch64`, `Cross.toml`):
+
+- образ `ubuntu:22.04`: glibc 2.35 уже без `__libc_csu_init`, поэтому
+  crt-объекты сходятся с libc из sysroot Авроры при `--sysroot`;
+- кросс-GCC 12 (libstdc++ 6.0.30, как на устройстве) и clang/ninja/python3;
+- в vendored `vendor/skia-safe` отключён `pdf`: Skia m153 не компилируется
+  clang'ом с libstdc++ из-за `std::views::reverse` в `SkPDFTag.cpp`, а PDF
+  приложению не нужен;
+- Skia собирается со встроенной freetype (`embed-freetype`): иначе бинарник
+  требует `libfreetype.so.6`, которой нет в allowed-списке валидатора
+  Авроры;
+- кросс-сборка идёт в отдельный `target-cross-<arch>`: нативные host-артефакты
+  с glibc 2.39 нельзя переиспользовать в контейнере со старой glibc;
+- `renderer-software` остался фичей `software` для CI и быстрых проверок на
+  хосте; на устройстве по умолчанию `skia`.
 
 ### Особенности эмулятора
 

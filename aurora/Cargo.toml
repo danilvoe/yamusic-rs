@@ -11,7 +11,7 @@ publish = false
 # чтобы форк winit не попал в Windows/Linux/Android-сборки.
 # vendor/winit — локальная копия форка со своим workspace.
 [workspace]
-exclude = ["vendor/winit", "vendor/winit/dpi"]
+exclude = ["vendor/winit", "vendor/winit/dpi", "vendor/skia-safe"]
 
 [lib]
 name = "yamusic"
@@ -22,15 +22,19 @@ name = "yamusic-rs"
 path = "src/main.rs"
 
 [dependencies]
-# Только Wayland-бэкенд и программный рендерер: Skia/glutin на Аврору не тащим.
+# Официальный шаблон Авроры использует Skia + glutin: программный рендерер
+# не выводит первый кадр под splash лончера на wl_shell.
 slint = { version = "~1.18", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-winit-wayland",
-    "renderer-software",
     "unstable-fontique-011",
     "unstable-winit-030",
 ] }
+# Прямая зависимость нужна только чтобы включить feature у skia-safe через
+# объединение фич: Skia собирается со встроенной freetype. Иначе бинарник
+# требует libfreetype.so.6, а её нет в списке разрешённых библиотек Авроры.
+skia-safe = { version = "0.153.3", default-features = false, features = ["embed-freetype"], optional = true }
 rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-aac", "symphonia-isomp4"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip"] }
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
@@ -55,7 +59,12 @@ slint-build = "~1.18"
 # Отладочная сборка с X11 только для запуска скелета на хосте разработчика.
 # В RPM и на устройстве эта фича не включается: там нужен только Wayland.
 [features]
-default = []
+# На устройстве — Skia/glutin (официальный путь Авроры, без бага лончера).
+default = ["skia"]
+skia = ["slint/renderer-skia", "dep:skia-safe"]
+# Программный рендерер для CI и быстрых проверок на хосте: не требует
+# многогигабайтной сборки Skia.
+software = ["slint/renderer-software"]
 host-x11 = ["slint/backend-winit-x11"]
 
 [profile.release]
@@ -78,3 +87,9 @@ codegen-units = 16
 # cross собирает git-зависимости из своего кэша и правку кэша не видит.
 [patch.crates-io]
 winit = { path = "vendor/winit" }
+# Skia m153 не компилируется clang'ом с libstdc++ (std::views::reverse в
+# src/pdf/SkPDFTag.cpp). PDF в приложении не нужен, поэтому выключен в
+# default-фичах vendored-копии.
+skia-safe = { path = "vendor/skia-safe" }
+# Форк glutin из официального шаблона Авроры: правки EGL для Mali/устройства.
+glutin = { git = "https://github.com/lmaxyz/glutin", branch = "aurora_device_fix" }

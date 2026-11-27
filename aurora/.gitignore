@@ -1,4 +1,5 @@
 target/
+target-cross-*/
 bin/
 .cross/
 .rpmbuild*/
