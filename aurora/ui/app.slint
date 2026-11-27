@@ -138,7 +138,7 @@ component HomePage inherits Rectangle {
     }
 }
 
-/// Кнопка сегмента «Плейлисты» / «Мне нравится».
+/// Кнопка сегмента «Плейлисты» / «Мне нравится» / «Альбомы».
 component SegmentButton inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
@@ -151,7 +151,7 @@ component SegmentButton inherits Rectangle {
     Text {
         text: root.label;
         color: root.selected ? #111111 : #8e8e96;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -286,7 +286,7 @@ component CollectionPage inherits Rectangle {
                 x: root.detail-open ? 100px : 0px;
                 width: root.detail-open ? max(0px, parent.width - 100px) : parent.width;
                 height: parent.height;
-                text: root.detail-open ? (root.title == "" ? "Плейлист" : root.title) : "Коллекция";
+                text: root.detail-open ? (root.title == "" ? (root.segment == 2 ? "Альбом" : "Плейлист") : root.title) : "Коллекция";
                 color: #f5f5f7;
                 font-size: root.detail-open ? 18px : 28px;
                 font-weight: 700;
@@ -311,6 +311,12 @@ component CollectionPage inherits Rectangle {
                 horizontal-stretch: 1;
                 clicked => { root.select(1); }
             }
+            SegmentButton {
+                label: "Альбомы";
+                selected: root.segment == 2;
+                horizontal-stretch: 1;
+                clicked => { root.select(2); }
+            }
         }
 
         Text {
@@ -322,8 +328,8 @@ component CollectionPage inherits Rectangle {
                     : root.error != ""
                         ? root.error
                         : root.detail-open
-                            ? "В плейлисте пока нет треков"
-                            : root.segment == 1 ? "Пока нет любимых треков" : "Плейлистов пока нет";
+                            ? (root.segment == 2 ? "В альбоме пока нет треков" : "В плейлисте пока нет треков")
+                            : root.segment == 1 ? "Пока нет любимых треков" : root.segment == 2 ? "Альбомов пока нет" : "Плейлистов пока нет";
             color: root.error != "" ? #ff8a80 : #8e8e96;
             font-size: 13px;
             wrap: word-wrap;
