@@ -517,6 +517,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if start >= tracks.len() {
                 return;
             }
+            if player.state().status != Status::Ready {
+                log("поиск: аккаунт ещё не готов");
+                return;
+            }
             log(format!("поиск: играем «{}»", tracks[start].title));
             player.send(Cmd::PlayList {
                 source: Source::List { kind: ListKind::Tracks, id: String::new(), title: "Поиск".into() },
