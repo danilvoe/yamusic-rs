@@ -198,6 +198,113 @@ component SearchPage inherits Rectangle {
     }
 }
 
+component LoginScreen inherits Rectangle {
+    in property <string> code;
+    in property <string> hint;
+    callback open-login();
+    callback retry();
+
+    background: #0d0d10;
+
+    VerticalLayout {
+        alignment: center;
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-bottom: 28px;
+        padding-top: 44px + Chrome.top-inset;
+        spacing: 14px;
+
+        Text {
+            text: "Вход в Яндекс Музыку";
+            color: #f5f5f7;
+            font-size: 26px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.code == "" ? "…" : root.code;
+            color: #ffdb4d;
+            font-size: 42px;
+            font-weight: 700;
+            letter-spacing: 5px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.hint;
+            color: #8e8e96;
+            font-size: 14px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        Rectangle {
+            height: 48px;
+            border-radius: 24px;
+            background: open-ta.pressed ? #e6b800 : #ffcc00;
+            Text {
+                text: "Открыть ya.ru/device";
+                color: #111111;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            open-ta := TouchArea {
+                clicked => {
+                    root.copy-code();
+                    root.open-login();
+                }
+            }
+        }
+        if root.code != "": Rectangle {
+            height: 48px;
+            border-radius: 24px;
+            background: copy-ta.pressed ? #2e2e36 : #232329;
+            Text {
+                text: root.copied ? "Код скопирован" : "Скопировать код";
+                color: #f5f5f7;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            copy-ta := TouchArea {
+                clicked => { root.copy-code(); }
+            }
+        }
+        Rectangle {
+            height: 48px;
+            border-radius: 24px;
+            background: retry-ta.pressed ? #2e2e36 : #1a1a20;
+            Text {
+                text: "Получить новый код";
+                color: #8e8e96;
+                font-size: 15px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            retry-ta := TouchArea {
+                clicked => { root.retry(); }
+            }
+        }
+    }
+
+    // У Slint нет функции «положить в буфер», а у поля ввода есть copy().
+    clip := TextInput {
+        visible: false;
+        read-only: true;
+        text: root.code;
+    }
+    property <bool> copied;
+    function copy-code() {
+        if root.code == "" {
+            return;
+        }
+        clip.select-all();
+        clip.copy();
+        root.copied = true;
+    }
+}
+
 component ProfilePage inherits Rectangle {
     in property <string> version;
 
@@ -215,23 +322,23 @@ component ProfilePage inherits Rectangle {
             font-weight: 700;
         }
         Card {
-            heading: "Вход по коду";
-            text: "Вход, выход и восстановление сессии — фаза 2. Ссылка ya.ru/device уже открывается.";
+            heading: "Вы вошли в аккаунт";
+            text: "Токен сохранён в конфигурации приложения. Вход и продление сессии работают по коду устройства.";
         }
         Rectangle {
             height: 48px;
             border-radius: 14px;
-            background: #ffcc00;
+            background: #232329;
             Text {
-                text: "Открыть ya.ru/device";
-                color: #111111;
+                text: "Выйти из аккаунта";
+                color: #f5f5f7;
                 font-size: 15px;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
             TouchArea {
-                clicked => { root.open-login(); }
+                clicked => { root.logout(); }
             }
         }
         Rectangle {
@@ -264,7 +371,7 @@ component ProfilePage inherits Rectangle {
         Rectangle { vertical-stretch: 1; background: transparent; }
     }
 
-    callback open-login();
+    callback logout();
     callback test-sound();
 }
 
@@ -406,6 +513,8 @@ export component App inherits Window {
     in-out property <bool> logged-in: false;
     in-out property <string> version: "1.1.9";
     in-out property <string> search-query: "";
+    in-out property <string> login-code;
+    in-out property <string> login-hint: "Получаем код…";
 
     title: "Яндекс Музыка RS";
     background: #0d0d10;
@@ -413,6 +522,8 @@ export component App inherits Window {
     callback select-tab(int);
     callback open-url(string);
     callback open-login();
+    callback retry-login();
+    callback logout();
     callback test-sound();
 
     VerticalLayout {
@@ -420,60 +531,25 @@ export component App inherits Window {
             vertical-stretch: 1;
             clip: true;
 
-            if !root.logged-in: Rectangle {
-                background: #0d0d10;
-                VerticalLayout {
-                    alignment: center;
-                    padding-left: 28px;
-                    padding-right: 28px;
-                    padding-bottom: 28px;
-                    padding-top: 44px;
-                    spacing: 16px;
-                    Text {
-                        text: "Яндекс Музыка RS";
-                        color: #f5f5f7;
-                        font-size: 26px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "Вход по коду появится в фазе 2. Пока это скелет окна и навигации.";
-                        color: #8e8e96;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                    }
-                    Rectangle {
-                        height: 48px;
-                        border-radius: 24px;
-                        background: #ffcc00;
-                        Text {
-                            text: "Продолжить";
-                            color: #111111;
-                            font-size: 15px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        TouchArea {
-                            clicked => { root.logged-in = true; }
-                        }
-                    }
-                }
+            if !root.logged-in: LoginScreen {
+                code: root.login-code;
+                hint: root.login-hint;
+                open-login => { root.open-login(); }
+                retry => { root.retry-login(); }
             }
 
             if root.logged-in && root.tab == 0: HomePage { }
             if root.logged-in && root.tab == 1: CollectionPage { }
             if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
-            if root.logged-in && root.tab == 3: ProfilePage { version: root.version; open-login => { root.open-login(); } test-sound => { root.test-sound(); } }
+            if root.logged-in && root.tab == 3: ProfilePage { version: root.version; logout => { root.logout(); } test-sound => { root.test-sound(); } }
         }
 
-        MiniPlayer { }
-        Rectangle {
+        if root.logged-in: MiniPlayer { }
+        if root.logged-in: Rectangle {
             height: 1px;
             background: #232329;
         }
-        Rectangle {
+        if root.logged-in: Rectangle {
             height: 56px;
             background: #101014;
             HorizontalLayout {

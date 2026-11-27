@@ -78,9 +78,87 @@ mod tone;
 use config::log;
 use player::{Cmd, Player};
 use slint::ComponentHandle;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 slint::include_modules!();
+
+/// Номер попытки входа: старый поток опроса не должен перебить новый код или
+/// вернуть пользователя в аккаунт после выхода.
+static LOGIN_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn set_login_screen(weak: &slint::Weak<App>, gen: u64, code: String, hint: String) {
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if LOGIN_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        if let Some(ui) = weak.upgrade() {
+            ui.set_login_code(code.into());
+            ui.set_login_hint(hint.into());
+        }
+    });
+}
+
+/// Вход по коду устройства: приложение показывает код, пользователь вводит его
+/// на ya.ru/device, поток ждёт подтверждения и сохраняет токен.
+fn start_login(ui: &App, player: Player) {
+    let gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    ui.set_logged_in(false);
+    ui.set_login_code("".into());
+    ui.set_login_hint("Получаем код…".into());
+
+    let weak = ui.as_weak();
+    std::thread::Builder::new()
+        .name("login".into())
+        .spawn(move || {
+            let set = |code: String, hint: String| set_login_screen(&weak, gen, code, hint);
+            let dc = match auth::device_code() {
+                Ok(dc) => dc,
+                Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
+            };
+            log(format!("вход: код устройства {}", dc.user_code));
+            set(
+                dc.user_code.clone(),
+                "Откройте ya.ru/device и введите этот код. Можно на этом же телефоне.".into(),
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(dc.expires_in);
+            while std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_secs(dc.interval));
+                if LOGIN_GEN.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                match auth::poll(&dc.device_code) {
+                    auth::Poll::Pending => continue,
+                    auth::Poll::Failed(e) => return set(String::new(), format!("Вход не удался: {e}")),
+                    auth::Poll::Done(token) => {
+                        let mut cfg = config::Config::load();
+                        cfg.token = Some(token.access.clone());
+                        cfg.refresh_token = token.refresh.clone();
+                        cfg.token_expires = token.expires_in.map(|s| config::now_secs() + s);
+                        cfg.save();
+                        log("вход: токен получен и сохранён");
+                        player.send(Cmd::Login(token.access.clone()));
+
+                        let weak = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if LOGIN_GEN.load(Ordering::SeqCst) != gen {
+                                return;
+                            }
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_login_code("".into());
+                                ui.set_login_hint("".into());
+                                ui.set_logged_in(true);
+                            }
+                        });
+                        return;
+                    }
+                }
+            }
+            set(String::new(), "Код устарел. Нажмите «Получить новый код».".into());
+        })
+        .expect("login thread");
+}
 
 /// Запустить приложение. Возвращает ошибку платформы, если окно не создалось.
 pub fn run() -> Result<(), slint::PlatformError> {
@@ -100,7 +178,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
         Err(err) => log(format!("aurora: app_id {app_id}: {err}")),
     }
     intents::start(app_id.clone());
-    ui.set_logged_in(true);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // На реальном устройстве окно рисуется под системным статус-баром.
     // На эмуляторе системной панели нет, оставляем 0.
@@ -114,6 +191,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let player = Player::spawn(std::sync::Arc::new(|| {}));
     media::start(player.clone());
     log("aurora: media запущен");
+
+    // Сохранённый токен — сразу в аккаунт; иначе показываем код устройства.
+    let cfg = config::Config::load();
+    if let Some(token) = cfg.token.clone() {
+        log("вход: найден сохранённый токен");
+        ui.set_logged_in(true);
+        player.send(Cmd::Login(token));
+    } else {
+        start_login(&ui, player.clone());
+    }
 
     {
         let player = player.clone();
@@ -201,6 +288,40 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
     ui.on_test_sound(tone::start);
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_retry_login(move || {
+            if let Some(ui) = weak.upgrade() {
+                start_login(&ui, player.clone());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_logout(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // Старый поток опроса не должен вернуть аккаунт после выхода.
+            LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
+            player.send(Cmd::Logout);
+            let mut cfg = config::Config::load();
+            if let Some(token) = cfg.token.clone() {
+                std::thread::spawn(move || match auth::revoke(&token) {
+                    Ok(()) => log("выход: токен отозван"),
+                    Err(e) => log(format!("выход: токен не отозван: {e}")),
+                });
+            }
+            cfg.forget_token();
+            cfg.forget_refresh();
+            cfg.token_expires = None;
+            cfg.save();
+            log("выход: токен удалён");
+            start_login(&ui, player.clone());
+        });
+    }
 
     // Диагностика первого экрана на устройстве: какой размер окна выдал
     // композитор. Полезно при разборе жалоб «не запускается».
