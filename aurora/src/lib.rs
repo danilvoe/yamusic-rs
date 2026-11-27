@@ -79,8 +79,9 @@ mod tone;
 
 use config::log;
 use player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
-use slint::{ComponentHandle, Image};
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,6 +101,9 @@ thread_local! {
     /// То же для крупной обложки полноэкранного плеера: свой запрос и свой
     /// сторож, чтобы 600 px не подменяли картинку мини-плеера.
     static COVER_BIG_TRACK: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Ключ показанной очереди: id текущего трека и id строк `upcoming`.
+    /// Модель Slint пересобирается только при смене ключа, не каждые 300 мс.
+    static QUEUE_IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 fn time(sec: f32) -> String {
@@ -108,6 +112,60 @@ fn time(sec: f32) -> String {
         format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
     } else {
         format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Строки «Далее» из `Shared.upcoming`. Ключ включает id текущего трека:
+/// смена трека обновляет очередь, даже если хвост успел совпасть.
+fn sync_queue(ui: &App, s: &player::Shared) {
+    let mut ids: Vec<String> = Vec::with_capacity(s.upcoming.len() + 1);
+    ids.push(s.track.as_ref().map(|track| track.id.clone()).unwrap_or_default());
+    ids.extend(s.upcoming.iter().map(|track| track.id.clone()));
+    let changed = QUEUE_IDS.with(|key| {
+        let mut key = key.borrow_mut();
+        if *key == ids {
+            return false;
+        }
+        *key = ids;
+        true
+    });
+    if !changed {
+        return;
+    }
+
+    let now = ui.global::<Now>();
+    let rows: Vec<Row> = s
+        .upcoming
+        .iter()
+        .map(|track| Row {
+            title: track.title.clone().into(),
+            subtitle: track.artists.clone().into(),
+            cover: Image::default(),
+            explicit: track.explicit,
+        })
+        .collect();
+    let model = Rc::new(VecModel::from(rows));
+    now.set_queue_rows(ModelRc::from(model.clone()));
+
+    // 48 dp — размер обложки в `TrackRow`; строк не больше 30.
+    let px = (48.0 * ui.window().scale_factor()).round().max(1.0) as u32;
+    for (i, track) in s.upcoming.iter().take(30).enumerate() {
+        let Some(url) = track.cover_url(px) else { continue };
+        let id = track.id.clone();
+        let model = model.clone();
+        IMAGES.with(|images| {
+            images.get(&url, px, move |img| {
+                // Очередь уже сменилась — поздний ответ старого трека не нужен.
+                let current =
+                    QUEUE_IDS.with(|key| key.borrow().get(i + 1).is_some_and(|x| x == &id));
+                if !current {
+                    return;
+                }
+                let Some(mut row) = model.row_data(i) else { return };
+                row.cover = img.clone();
+                model.set_row_data(i, row);
+            })
+        });
     }
 }
 
@@ -153,6 +211,7 @@ fn sync_now(ui: &App, player: &Player) {
         Repeat::One => 2,
     });
     now.set_shuffle(s.shuffle);
+    sync_queue(ui, &s);
 
     match &s.track {
         Some(track) => {
@@ -451,6 +510,36 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 ui.global::<Now>().set_shuffle(on);
             }
             log(format!("плеер: перемешивание {on}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.global::<Now>().on_toggle_queue(move || {
+            if let Some(ui) = weak.upgrade() {
+                let now = ui.global::<Now>();
+                now.set_queue_open(!now.get_queue_open());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.global::<Now>().on_jump(move |index| {
+            let index = index.max(0) as usize;
+            let s = player.state();
+            let Some(track) = s.upcoming.get(index) else { return };
+            if s.status != Status::Ready {
+                log("очередь: аккаунт ещё не готов");
+                return;
+            }
+            log(format!("очередь: играем «{}»", track.title));
+            player.send(Cmd::Jump(index));
+            // Панель закрывается сразу, не дожидаясь следующего тика.
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Now>().set_queue_open(false);
+            }
         });
     }
 

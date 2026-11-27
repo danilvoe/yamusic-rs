@@ -39,6 +39,10 @@ export global Now {
     in-out property <int> quality: 0;
     in-out property <bool> timer-on: false;
     in-out property <string> timer-left: "";
+    // Панель очереди в полноэкранном плеере. Строки строит Rust из
+    // `Shared.upcoming`; здесь только показ и выбор.
+    in-out property <bool> queue-open: false;
+    in-out property <[Row]> queue-rows;
 
     callback play-pause();
     callback next();
@@ -48,6 +52,8 @@ export global Now {
     callback seek(float);
     callback toggle-repeat();
     callback toggle-shuffle();
+    callback toggle-queue();
+    callback jump(int);
     callback set-quality(int);
     callback start-timer(int, bool);
     callback stop-timer();
@@ -887,7 +893,15 @@ component PlayerOverlay inherits Rectangle {
                     vertical-alignment: center;
                 }
                 back-ta := TouchArea {
-                    clicked => { root.close(); }
+                    clicked => {
+                        // «Назад» сначала закрывает очередь: полноэкранный
+                        // плеер остаётся открытым.
+                        if Now.queue-open {
+                            Now.toggle-queue();
+                        } else {
+                            root.close();
+                        }
+                    }
                 }
             }
             Text {
@@ -1087,25 +1101,107 @@ component PlayerOverlay inherits Rectangle {
             alignment: space-around;
 
             ToggleButton {
-                width: 96px;
+                width: 74px;
                 icon: "⇄";
                 label: "Перемешать";
                 active: Now.shuffle;
                 clicked => { Now.toggle-shuffle(); }
             }
             ToggleButton {
-                width: 96px;
+                width: 74px;
                 icon: "↻";
                 label: Now.repeat == 2 ? "Повтор: один" : Now.repeat == 1 ? "Повтор: все" : "Повтор";
                 active: Now.repeat != 0;
                 clicked => { Now.toggle-repeat(); }
             }
             ToggleButton {
-                width: 96px;
+                width: 74px;
                 icon: Now.liked ? "♥" : "♡";
                 label: "Нравится";
                 active: Now.liked;
                 clicked => { Now.like(); }
+            }
+            ToggleButton {
+                width: 74px;
+                icon: "☰";
+                label: "Очередь";
+                active: Now.queue-open;
+                clicked => { Now.toggle-queue(); }
+            }
+        }
+    }
+
+    // Очередь поверх всего плеера: обложка и управление остаются под ней.
+    // Список прокручивается; после выбора трека Rust закрывает панель.
+    if Now.queue-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #0d0d10;
+        clip: true;
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: Chrome.top-inset + 8px;
+            padding-bottom: 12px;
+            spacing: 10px;
+
+            Rectangle {
+                height: 44px;
+                background: transparent;
+
+                Rectangle {
+                    x: 0;
+                    y: 2px;
+                    width: 96px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: queue-back-ta.pressed ? #2e2e36 : #17171c;
+                    Text {
+                        text: "‹  Назад";
+                        color: #f5f5f7;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    queue-back-ta := TouchArea {
+                        clicked => { Now.toggle-queue(); }
+                    }
+                }
+                Text {
+                    x: 104px;
+                    width: parent.width - 104px;
+                    height: parent.height;
+                    text: "Далее";
+                    color: #f5f5f7;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: Now.queue-rows.length == 0
+                    ? "Очередь пуста"
+                    : "Далее · " + Now.queue-rows.length;
+                color: #8e8e96;
+                font-size: 12px;
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, Now.queue-rows.length * 64px);
+                for row[i] in Now.queue-rows: TrackRow {
+                    width: parent.width;
+                    y: i * 64px;
+                    item: row;
+                    clicked => { Now.jump(i); }
+                }
             }
         }
     }
@@ -1204,7 +1300,10 @@ export component App inherits Window {
             }
 
             if root.logged-in && Now.has-track: MiniPlayer {
-                open => { root.player-open = true; }
+                open => {
+                    Now.queue-open = false;
+                    root.player-open = true;
+                }
             }
             if root.logged-in: Rectangle {
                 height: 1px;
@@ -1247,7 +1346,10 @@ export component App inherits Window {
         if root.player-open && root.logged-in && Now.has-track: PlayerOverlay {
             width: parent.width;
             height: parent.height;
-            close => { root.player-open = false; }
+            close => {
+                Now.queue-open = false;
+                root.player-open = false;
+            }
         }
     }
 }
