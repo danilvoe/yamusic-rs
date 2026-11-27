@@ -138,50 +138,31 @@ component HomePage inherits Rectangle {
     }
 }
 
-component CollectionPage inherits Rectangle {
-    VerticalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
-        padding-bottom: 18px;
-        padding-top: 28px + Chrome.top-inset;
-        spacing: 12px;
+/// Кнопка сегмента «Плейлисты» / «Мне нравится».
+component SegmentButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
 
-        Text {
-            text: "Коллекция";
-            color: #f5f5f7;
-            font-size: 28px;
-            font-weight: 700;
-        }
-        Text {
-            text: "Плейлисты, альбомы, артисты и «Мне нравится» — фаза 2.";
-            color: #8e8e96;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-        for name in ["Мне нравится", "Плейлисты", "Альбомы", "Артисты"] : Rectangle {
-            height: 56px;
-            border-radius: 14px;
-            background: #17171c;
-            Text {
-                x: 16px;
-                text: name;
-                color: #f5f5f7;
-                font-size: 15px;
-                vertical-alignment: center;
-            }
-            Text {
-                x: parent.width - 32px;
-                text: "›";
-                color: #8e8e96;
-                font-size: 22px;
-                vertical-alignment: center;
-            }
-        }
-        Rectangle { vertical-stretch: 1; background: transparent; }
+    height: 36px;
+    border-radius: 18px;
+    background: root.selected ? #ffcc00 : #17171c;
+
+    Text {
+        text: root.label;
+        color: root.selected ? #111111 : #8e8e96;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    segment-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
     }
 }
 
-/// Трек в результатах поиска: обложка 48 dp, название, исполнители.
 component TrackRow inherits Rectangle {
     in property <Row> item;
     callback clicked();
@@ -256,6 +237,137 @@ component TrackRow inherits Rectangle {
         clicked => { root.clicked(); }
     }
 }
+
+component CollectionPage inherits Rectangle {
+    in property <int> segment: 0;
+    in property <[Row]> rows;
+    in property <bool> loading: false;
+    in property <string> error: "";
+    in property <bool> waiting: false;
+    in property <bool> detail-open: false;
+    in property <string> title: "";
+    callback select(int);
+    callback open(int);
+    callback play(int);
+    callback back();
+    callback retry();
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-bottom: 8px;
+        padding-top: 28px + Chrome.top-inset;
+        spacing: 10px;
+
+        Rectangle {
+            height: root.detail-open ? 44px : 34px;
+            background: transparent;
+
+            if root.detail-open: Rectangle {
+                x: 0;
+                y: 2px;
+                width: 88px;
+                height: 38px;
+                border-radius: 19px;
+                background: back-ta.pressed ? #2e2e36 : #17171c;
+                Text {
+                    text: "‹  Назад";
+                    color: #f5f5f7;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                back-ta := TouchArea {
+                    clicked => { root.back(); }
+                }
+            }
+            Text {
+                x: root.detail-open ? 100px : 0px;
+                width: root.detail-open ? max(0px, parent.width - 100px) : parent.width;
+                height: parent.height;
+                text: root.detail-open ? (root.title == "" ? "Плейлист" : root.title) : "Коллекция";
+                color: #f5f5f7;
+                font-size: root.detail-open ? 18px : 28px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if !root.detail-open: HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+
+            SegmentButton {
+                label: "Плейлисты";
+                selected: root.segment == 0;
+                horizontal-stretch: 1;
+                clicked => { root.select(0); }
+            }
+            SegmentButton {
+                label: "Мне нравится";
+                selected: root.segment == 1;
+                horizontal-stretch: 1;
+                clicked => { root.select(1); }
+            }
+        }
+
+        Text {
+            visible: root.waiting || root.loading || root.error != "" || root.rows.length == 0;
+            text: root.waiting
+                ? "Подключаемся…"
+                : root.loading
+                    ? "Загружаем…"
+                    : root.error != ""
+                        ? root.error
+                        : root.detail-open
+                            ? "В плейлисте пока нет треков"
+                            : root.segment == 1 ? "Пока нет любимых треков" : "Плейлистов пока нет";
+            color: root.error != "" ? #ff8a80 : #8e8e96;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        if root.error != "": Rectangle {
+            width: 140px;
+            height: 38px;
+            border-radius: 19px;
+            background: retry-ta.pressed ? #2e2e36 : #17171c;
+            Text {
+                text: "Повторить";
+                color: #f5f5f7;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            retry-ta := TouchArea {
+                clicked => { root.retry(); }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, root.rows.length * 64px);
+            for row[i] in root.rows: TrackRow {
+                width: parent.width;
+                y: i * 64px;
+                item: row;
+                clicked => {
+                    if root.detail-open || root.segment == 1 {
+                        root.play(i);
+                    } else {
+                        root.open(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Трек в результатах поиска: обложка 48 dp, название, исполнители.
 
 component SearchPage inherits Rectangle {
     in-out property <string> query;
@@ -1003,6 +1115,13 @@ export component App inherits Window {
     in-out property <bool> search-loading: false;
     in-out property <bool> search-done: false;
     in-out property <string> search-error: "";
+    in-out property <int> collection-segment: 0;
+    in-out property <[Row]> collection-rows;
+    in-out property <bool> collection-loading: false;
+    in-out property <string> collection-error: "";
+    in-out property <bool> collection-waiting: false;
+    in-out property <bool> collection-detail: false;
+    in-out property <string> collection-title: "";
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
 
@@ -1013,6 +1132,11 @@ export component App inherits Window {
     callback play-wave();
     callback search-submit(string);
     callback play-result(int);
+    callback collection-select(int);
+    callback collection-open(int);
+    callback collection-play(int);
+    callback collection-back();
+    callback collection-retry();
     callback open-url(string);
     callback open-login();
     callback retry-login();
@@ -1040,7 +1164,20 @@ export component App inherits Window {
                 }
 
                 if root.logged-in && root.tab == 0: HomePage { play-wave => { root.play-wave(); } }
-                if root.logged-in && root.tab == 1: CollectionPage { }
+                if root.logged-in && root.tab == 1: CollectionPage {
+                    segment: root.collection-segment;
+                    rows: root.collection-rows;
+                    loading: root.collection-loading;
+                    error: root.collection-error;
+                    waiting: root.collection-waiting;
+                    detail-open: root.collection-detail;
+                    title: root.collection-title;
+                    select(index) => { root.collection-select(index); }
+                    open(index) => { root.collection-open(index); }
+                    play(index) => { root.collection-play(index); }
+                    back => { root.collection-back(); }
+                    retry => { root.collection-retry(); }
+                }
                 if root.logged-in && root.tab == 2: SearchPage {
                     query <=> root.search-query;
                     rows: root.search-rows;
