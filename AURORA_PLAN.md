@@ -260,6 +260,8 @@ audioresource/keepalive, MPRIS и звук на реальном телефон�
    `Chrome.top-inset` (44 px только на aarch64).
 7. `winit` теперь лежит в `aurora/vendor/winit`: `cross` собирает
    git-зависимости из своего кэша и правку checkout'а не видит.
+8. CI `aurora-check` на `d2130b7` (check/clippy/test с вендорным winit) —
+   зелёный.
 
 Следующее на устройстве: MPRIS/звук, звонок и keepalive, `open_url`,
 сеть/rustls.
