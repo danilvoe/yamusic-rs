@@ -85,19 +85,26 @@ fn command(player: &Player, event: Event) {
 /// Следить за воспроизведением: пока играет — держим звуковой ресурс и экран.
 fn platform(player: Player) {
     let mut platform = Platform::new(player.clone());
-    let mut playing = platform.playing;
-    platform.set_playing(playing);
+    platform.set_playing(platform.playing);
     loop {
         thread::sleep(Duration::from_millis(400));
-        platform.tick();
-        // Ресурс нужен ещё на загрузке: иначе звук стартует раньше, чем система
-        // выдала разрешение, и через несколько секунд может забрать его.
         let s = state(&player);
-        let now = s.playing || s.loading || MANUAL_PLAYING.load(Ordering::SeqCst);
-        if now != playing {
-            playing = now;
-            platform.set_playing(now);
+        // Ресурс держим, пока выбран трек: иначе после долгой паузы звук
+        // стартует раньше, чем система снова выдала разрешение, и через
+        // несколько секунд система забирает его и ставит трек на паузу.
+        let wanted = s.track.is_some() || s.loading || MANUAL_PLAYING.load(Ordering::SeqCst);
+        if wanted != platform.playing {
+            platform.set_playing(wanted);
         }
+        let active = s.playing || MANUAL_PLAYING.load(Ordering::SeqCst);
+        // Ресурс забрали, пока трек стоял на паузе: просим его снова перед
+        // возобновлением, а не после того, как звук уже пошёл.
+        if active && !platform.active && !platform.available() {
+            log("медиа: ресурс забрали на паузе — запрашиваю перед игрой");
+            platform.acquire();
+        }
+        platform.set_active(active);
+        platform.tick();
     }
 }
 
@@ -111,9 +118,11 @@ fn state(player: &Player) -> Shared {
 struct Platform {
     audio: Option<AudioResource>,
     keepalive: Option<KeepAlive>,
-    /// Ресурс нужен: играем или загружаем трек.
+    /// Ресурс нужен: выбран трек (играем, грузим или стоим на паузе).
     playing: bool,
-    /// Когда отпустить ресурс, если воспроизведение так и не вернулось.
+    /// Прямо сейчас звук действительно идёт.
+    active: bool,
+    /// Когда отпустить ресурс, если трек так и не вернулся.
     release_at: Option<Instant>,
     ticks: u32,
     kicked: bool,
@@ -125,9 +134,20 @@ impl Platform {
             audio: AudioResource::new(player),
             keepalive: KeepAlive::new(),
             playing: false,
+            active: false,
             release_at: None,
             ticks: 0,
             kicked: false,
+        }
+    }
+
+    fn available(&self) -> bool {
+        self.audio.as_ref().map(AudioResource::available).unwrap_or(true)
+    }
+
+    fn acquire(&self) {
+        if let Some(audio) = &self.audio {
+            audio.acquire();
         }
     }
 
@@ -139,16 +159,23 @@ impl Platform {
         if playing {
             self.release_at = None;
             log("медиа: запрашиваю аудиоресурс");
-            if let Some(audio) = &self.audio {
-                audio.acquire();
-            }
-            if let Some(keepalive) = &mut self.keepalive {
-                keepalive.start();
-            }
+            self.acquire();
         } else {
             // Не отпускаем сразу: смена трека даёт короткий `playing=false`.
             self.release_at = Some(Instant::now() + RESOURCE_HOLD);
-            if let Some(keepalive) = &mut self.keepalive {
+        }
+    }
+
+    /// Экран держим только пока звук действительно идёт, а не на паузе.
+    fn set_active(&mut self, active: bool) {
+        if active == self.active {
+            return;
+        }
+        self.active = active;
+        if let Some(keepalive) = &mut self.keepalive {
+            if active {
+                keepalive.start();
+            } else {
                 keepalive.stop();
             }
         }
@@ -171,8 +198,8 @@ impl Platform {
     fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
         self.release_if_idle();
-        let available = self.audio.as_ref().map(AudioResource::available).unwrap_or(true);
-        if self.playing {
+        let available = self.available();
+        if self.active {
             if available {
                 self.kicked = false;
             } else {

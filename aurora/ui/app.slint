@@ -438,24 +438,38 @@ component MiniPlayer inherits Rectangle {
                 height: parent.height;
                 image-fit: cover;
             }
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.open(); }
+            }
         }
 
-        VerticalLayout {
+        Rectangle {
             horizontal-stretch: 1;
-            alignment: center;
-            spacing: 2px;
-            Text {
-                text: Now.title;
-                color: #f5f5f7;
-                font-size: 14px;
-                font-weight: 600;
-                overflow: elide;
+            background: transparent;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: Now.title;
+                    color: #f5f5f7;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: Now.artists;
+                    color: #8e8e96;
+                    font-size: 12px;
+                    overflow: elide;
+                }
             }
-            Text {
-                text: Now.artists;
-                color: #8e8e96;
-                font-size: 12px;
-                overflow: elide;
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.open(); }
             }
         }
 
@@ -611,6 +625,7 @@ component PlayerOverlay inherits Rectangle {
             background: transparent;
 
             Rectangle {
+                x: 0;
                 y: 2px;
                 width: 96px;
                 height: 40px;
@@ -678,6 +693,7 @@ component PlayerOverlay inherits Rectangle {
             wrap: word-wrap;
             max-lines: 2;
             overflow: elide;
+            vertical-stretch: 0;
         }
         Text {
             text: Now.artists;
@@ -685,7 +701,11 @@ component PlayerOverlay inherits Rectangle {
             font-size: 14px;
             horizontal-alignment: center;
             overflow: elide;
+            vertical-stretch: 0;
         }
+
+        // Пустое место между треком и управлением: кнопки остаются внизу.
+        Rectangle { vertical-stretch: 1; background: transparent; }
 
         Rectangle {
             height: 36px;
@@ -706,6 +726,7 @@ component PlayerOverlay inherits Rectangle {
                     background: #2e2e36;
                 }
                 Rectangle {
+                    x: 0;
                     y: 17px;
                     width: parent.width * seek-area.shown;
                     height: 4px;
