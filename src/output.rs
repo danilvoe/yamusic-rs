@@ -1,18 +1,30 @@
 //! Звуковой выход: поток cpal с микшером rodio, который замечает поломку потока.
 
 use crate::config::log;
-use rodio::cpal::traits::{DeviceTrait, StreamTrait};
+use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::{self, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
 use rodio::dynamic_mixer::{self, DynamicMixer, DynamicMixerController};
 use rodio::{Sink, StreamError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+#[cfg(windows)]
+pub const NO_OUTPUT: &str = "Не найдено аудиоустройство";
+#[cfg(not(windows))]
+pub const NO_OUTPUT: &str = "Не открылся звуковой выход по умолчанию. Для PipeWire нужен pipewire-alsa";
+
 pub struct Output {
     _stream: cpal::Stream,
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
+}
+
+/// Открыть выход по умолчанию. Платформа, которой cpal/ALSA не подходит,
+/// подменяет эту функцию своим бэкендом (на Авроре — прямой PulseAudio).
+pub fn open_default() -> Result<Output, StreamError> {
+    let dev = cpal::default_host().default_output_device().ok_or(StreamError::NoDevice)?;
+    Output::open(&dev)
 }
 
 impl Output {

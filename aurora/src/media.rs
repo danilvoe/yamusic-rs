@@ -1,21 +1,346 @@
-//! Управление плеером на экране блокировки.
+//! Системная интеграция плеера на Авроре.
 //!
-//! Пока это заглушка с тем же API, что у Android: `changed()` дёргается после
-//! каждого события плеера, `start()` запускает системную интеграцию.
+//! * MPRIS — общий `src/mpris.rs` на сессионной шине: кнопки в шторке и на
+//!   экране блокировки, метаданные текущего трека.
+//! * `libaudioresource` — пауза, когда система забирает звук (звонок).
+//! * `libkeepalive-glib` — экран не гаснет, пока играет музыка.
 //!
-//! Дальше здесь появятся:
-//! * MPRIS на сессионной шине D-Bus (общий `src/mpris.rs` — после проверки 0.8);
-//! * `libaudioresource` — пауза на звонок;
-//! * `libkeepalive-glib` — игра при погашенном экране.
+//! Библиотеки Авроры загружаются через dlopen: на хосте разработчика их нет,
+//! а `cargo check`/`clippy` должны работать без Aurora SDK. Если какого-то
+//! модуля в прошивке нет, приложение продолжает работать без него.
 
 use crate::config::log;
-use crate::player::Player;
+use crate::mpris::{self, Event};
+use crate::player::{Cmd, Player, Shared};
+use libloading::Library;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
-/// Плеер что-то изменил. На Android здесь обновляется шторка; на Авроре —
-/// будущий MPRIS-сервер.
+/// Плеер что-то изменил. MPRIS сам опрашивает состояние раз в 500 мс, а
+/// системные ресурсы — раз в 400 мс; отдельный сигнал не нужен.
 pub fn changed() {}
 
-/// Подключить системную интеграцию. Вызывать один раз после создания плеера.
-pub fn start(_player: Player) {
-    log("медиа: MPRIS/audioresource появятся на этапе 0.7–0.8");
+/// Подключить MPRIS и системные ресурсы. Вызывать один раз после создания плеера.
+pub fn start(player: Player) {
+    let commands = player.clone();
+    mpris::spawn(player.clone(), move |event| command(&commands, event));
+
+    thread::Builder::new()
+        .name("platform".into())
+        .spawn(move || platform(player))
+        .ok();
+}
+
+/// Команды, которые пришли от системы через MPRIS.
+fn command(player: &Player, event: Event) {
+    match event {
+        Event::PlayPause => player.send(Cmd::PlayPause),
+        Event::Play => player.send(Cmd::Resume),
+        Event::Pause => {
+            if player.state().playing {
+                player.send(Cmd::PlayPause);
+            }
+        }
+        Event::Next => player.send(Cmd::Next),
+        Event::Prev => player.send(Cmd::Prev),
+        Event::Seek(seconds) => {
+            player.seek(seconds);
+        }
+        Event::SeekBy(delta) => {
+            let state = player.state();
+            player.seek(state.position + delta);
+        }
+        Event::Volume(volume) => player.send(Cmd::Volume(volume)),
+        // Поднимать окно и выходить из приложения по MPRIS пока не умеем:
+        // окно живёт в потоке Slint, а выход должен сохранить позицию в Ynison.
+        Event::Raise | Event::Quit => {}
+    }
+}
+
+/// Следить за воспроизведением: пока играет — держим звуковой ресурс и экран.
+fn platform(player: Player) {
+    let mut platform = Platform::new(player.clone());
+    let mut playing = platform.playing;
+    platform.set_playing(playing);
+    loop {
+        thread::sleep(Duration::from_millis(400));
+        platform.tick();
+        let now = state(&player).playing;
+        if now != playing {
+            playing = now;
+            platform.set_playing(now);
+        }
+    }
+}
+
+fn state(player: &Player) -> Shared {
+    player.state()
+}
+
+// ---------- audioresource + keepalive ----------
+
+/// Системные интеграции, которые включаются на время воспроизведения.
+struct Platform {
+    audio: Option<AudioResource>,
+    keepalive: Option<KeepAlive>,
+    playing: bool,
+}
+
+impl Platform {
+    fn new(player: Player) -> Platform {
+        Platform { audio: AudioResource::new(player), keepalive: KeepAlive::new(), playing: false }
+    }
+
+    fn set_playing(&mut self, playing: bool) {
+        if playing == self.playing {
+            return;
+        }
+        self.playing = playing;
+        if let Some(audio) = &self.audio {
+            if playing {
+                audio.acquire();
+            } else {
+                audio.release();
+            }
+        }
+        if let Some(keepalive) = &mut self.keepalive {
+            if playing {
+                keepalive.start();
+            } else {
+                keepalive.stop();
+            }
+        }
+    }
+
+    /// GLib-таймеры libkeepalive крутятся на этом же потоке.
+    fn tick(&mut self) {
+        if let Some(keepalive) = &mut self.keepalive {
+            keepalive.tick();
+        }
+    }
+}
+
+struct AudioState {
+    player: Mutex<Player>,
+    paused_by_system: AtomicBool,
+}
+
+type AudioInit = unsafe extern "C" fn(i32, Option<AudioCallback>, *mut c_void) -> *mut c_void;
+type AudioCallback = unsafe extern "C" fn(*mut c_void, bool, *mut c_void);
+type AudioVoid = unsafe extern "C" fn(*mut c_void);
+
+struct AudioResource {
+    _lib: Library,
+    resource: *mut c_void,
+    state: Box<AudioState>,
+    acquire_fn: AudioVoid,
+    release_fn: AudioVoid,
+    free_fn: AudioVoid,
+}
+
+// resource живёт в потоке `platform`; сырые указатели не пересекают границы потоков.
+unsafe impl Send for AudioResource {}
+
+impl AudioResource {
+    fn new(player: Player) -> Option<AudioResource> {
+        unsafe {
+            let lib = match Library::new("libaudioresource.so.1") {
+                Ok(lib) => lib,
+                Err(e) => {
+                    log(format!("медиа: libaudioresource: {e}"));
+                    return None;
+                }
+            };
+            let init: AudioInit = match lib.get(b"audioresource_init\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: audioresource_init: {e}"));
+                    return None;
+                }
+            };
+            let acquire = match lib.get::<AudioVoid>(b"audioresource_acquire\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: audioresource_acquire: {e}"));
+                    return None;
+                }
+            };
+            let release = match lib.get::<AudioVoid>(b"audioresource_release\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: audioresource_release: {e}"));
+                    return None;
+                }
+            };
+            let free = match lib.get::<AudioVoid>(b"audioresource_free\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: audioresource_free: {e}"));
+                    return None;
+                }
+            };
+            let mut state =
+                Box::new(AudioState { player: Mutex::new(player), paused_by_system: AtomicBool::new(false) });
+            let user = &mut *state as *mut AudioState as *mut c_void;
+            // AUDIO_RESOURCE_MEDIA = 2.
+            let resource = init(2, Some(acquired), user);
+            if resource.is_null() {
+                log("медиа: audioresource_init вернул NULL");
+                return None;
+            }
+            Some(AudioResource { _lib: lib, resource, state, acquire_fn: acquire, release_fn: release, free_fn: free })
+        }
+    }
+
+    fn acquire(&self) {
+        unsafe { (self.acquire_fn)(self.resource) }
+    }
+
+    fn release(&self) {
+        unsafe { (self.release_fn)(self.resource) }
+    }
+}
+
+impl Drop for AudioResource {
+    fn drop(&mut self) {
+        unsafe { (self.free_fn)(self.resource) }
+    }
+}
+
+/// Система забрала звук (звонок) или вернула его. Плеер ставим на паузу и
+/// снимаем её только если паузу вызвали мы, а не пользователь.
+unsafe extern "C" fn acquired(_resource: *mut c_void, acquired: bool, user: *mut c_void) {
+    if user.is_null() {
+        return;
+    }
+    let state = &*(user as *const AudioState);
+    let player = state.player.lock().unwrap();
+    let playing = player.state().playing;
+    if acquired {
+        if state.paused_by_system.swap(false, Ordering::SeqCst) {
+            player.send(Cmd::Resume);
+        }
+    } else if playing {
+        state.paused_by_system.store(true, Ordering::SeqCst);
+        player.send(Cmd::PlayPause);
+    }
+}
+
+type KeepNew = unsafe extern "C" fn() -> *mut c_void;
+type KeepVoid = unsafe extern "C" fn(*mut c_void);
+type GlibIteration = unsafe extern "C" fn(*mut c_void, i32) -> i32;
+
+struct KeepAlive {
+    _lib: Library,
+    _glib: Library,
+    keepalive: *mut c_void,
+    start_fn: KeepVoid,
+    stop_fn: KeepVoid,
+    unref_fn: KeepVoid,
+    iterate: GlibIteration,
+    started: bool,
+}
+
+// Указатели GLib/keepalive живут в потоке `platform`.
+unsafe impl Send for KeepAlive {}
+
+impl KeepAlive {
+    fn new() -> Option<KeepAlive> {
+        unsafe {
+            let lib = match Library::new("libkeepalive-glib.so.1") {
+                Ok(lib) => lib,
+                Err(e) => {
+                    log(format!("медиа: libkeepalive-glib: {e}"));
+                    return None;
+                }
+            };
+            let glib = match Library::new("libglib-2.0.so.0") {
+                Ok(lib) => lib,
+                Err(e) => {
+                    log(format!("медиа: libglib-2.0: {e}"));
+                    return None;
+                }
+            };
+            let new: KeepNew = match lib.get(b"displaykeepalive_new\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: displaykeepalive_new: {e}"));
+                    return None;
+                }
+            };
+            let start = match lib.get::<KeepVoid>(b"displaykeepalive_start\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: displaykeepalive_start: {e}"));
+                    return None;
+                }
+            };
+            let stop = match lib.get::<KeepVoid>(b"displaykeepalive_stop\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: displaykeepalive_stop: {e}"));
+                    return None;
+                }
+            };
+            let unref = match lib.get::<KeepVoid>(b"displaykeepalive_unref\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: displaykeepalive_unref: {e}"));
+                    return None;
+                }
+            };
+            let iterate = match glib.get::<GlibIteration>(b"g_main_context_iteration\0") {
+                Ok(f) => *f,
+                Err(e) => {
+                    log(format!("медиа: g_main_context_iteration: {e}"));
+                    return None;
+                }
+            };
+            let keepalive = new();
+            if keepalive.is_null() {
+                log("медиа: displaykeepalive_new вернул NULL");
+                return None;
+            }
+            Some(KeepAlive {
+                _lib: lib,
+                _glib: glib,
+                keepalive,
+                start_fn: start,
+                stop_fn: stop,
+                unref_fn: unref,
+                iterate,
+                started: false,
+            })
+        }
+    }
+
+    fn start(&mut self) {
+        if !self.started {
+            unsafe { (self.start_fn)(self.keepalive) };
+            self.started = true;
+        }
+    }
+
+    fn stop(&mut self) {
+        if self.started {
+            unsafe { (self.stop_fn)(self.keepalive) };
+            self.started = false;
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.started {
+            unsafe { (self.iterate)(std::ptr::null_mut(), 0) };
+        }
+    }
+}
+
+impl Drop for KeepAlive {
+    fn drop(&mut self) {
+        self.stop();
+        unsafe { (self.unref_fn)(self.keepalive) }
+    }
 }

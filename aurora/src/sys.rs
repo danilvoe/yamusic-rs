@@ -14,6 +14,14 @@ use std::process::{Command, Stdio};
 /// alsa-plugins, поэтому поток в микшере называется «Яндекс Музыка RS».
 pub fn init() {
     audio_identity();
+    // zbus по FLATPAK_ID выбирает рукопожатие без пайплайна NEGOTIATE_UNIX_FD.
+    // xdg-dbus-proxy из Sailjail (firejail 0.9.72) пайплайн не выдерживает и
+    // рвёт соединение, поэтому MPRIS без этого флага не поднимается. На
+    // настоящий Flatpak переменная не влияет: приложение в него не ставится.
+    // Ставим до создания потоков, чтобы никто не читал environ одновременно.
+    if std::env::var_os("FLATPAK_ID").is_none() {
+        std::env::set_var("FLATPAK_ID", "ru.lifeteo.yamusicrs");
+    }
 }
 
 /// Эмулятор Авроры рисует композитор в 2x через QT_QPA_EGLFS_SCALE, но

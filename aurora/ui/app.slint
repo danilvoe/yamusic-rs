@@ -228,6 +228,22 @@ component ProfilePage inherits Rectangle {
                 clicked => { root.open-login(); }
             }
         }
+        Rectangle {
+            height: 48px;
+            border-radius: 14px;
+            background: #232329;
+            Text {
+                text: "Проверить звук (2 с)";
+                color: #f5f5f7;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => { root.test-sound(); }
+            }
+        }
         Text {
             text: "Версия " + root.version;
             color: #8e8e96;
@@ -243,6 +259,7 @@ component ProfilePage inherits Rectangle {
     }
 
     callback open-login();
+    callback test-sound();
 }
 
 component MiniPlayer inherits Rectangle {
@@ -390,6 +407,7 @@ export component App inherits Window {
     callback select-tab(int);
     callback open-url(string);
     callback open-login();
+    callback test-sound();
 
     VerticalLayout {
         Rectangle {
@@ -441,7 +459,7 @@ export component App inherits Window {
             if root.logged-in && root.tab == 0: HomePage { }
             if root.logged-in && root.tab == 1: CollectionPage { }
             if root.logged-in && root.tab == 2: SearchPage { query <=> root.search-query; }
-            if root.logged-in && root.tab == 3: ProfilePage { version: root.version; open-login => { root.open-login(); } }
+            if root.logged-in && root.tab == 3: ProfilePage { version: root.version; open-login => { root.open-login(); } test-sound => { root.test-sound(); } }
         }
 
         MiniPlayer { }

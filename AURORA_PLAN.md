@@ -121,23 +121,23 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | 0.3 | Минимальный Slint-проект: (а) стоковый winit, (б) `lmaxyz/winit` rev, `renderer-software` | окно, touch, DPI, ориентация | ✅ Форк winit + software: полноэкранное окно, touch, DPI-эвристика для эмулятора. Стоковый winit не подходит из-за отсутствия `xdg_wm_base`. |
 | 0.4 | Текстовое поле: Maliit (как в форке) | клавиатура появляется, resize корректный | ✅ Поле поиска получает фокус, Maliit появляется, окно перестраивается 1600 → 1129 px. |
 | 0.5 | Бенчмарк: software vs `skia-software` на 720×1280 (FPS, CPU, память) | выбран рендерер по умолчанию | ⏳ Не проведён; сейчас software на 720×1600. |
-| 0.6 | Аудио: cpal/ALSA→Pulse; затем при необходимости `libpulse-simple` | стабильное воспроизведение | ⏳ Не подключено: `aurora/src/output.rs` пока общий cpal/ALSA, плеер в скелете не запускается. |
-| 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ⏳ Не начато. |
-| 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ⏳ Не начато: `media.rs` — заглушка. |
+| 0.6 | Аудио: cpal/ALSA→Pulse; затем при необходимости `libpulse-simple` | стабильное воспроизведение | ✅ В образе нет `libasound_module_pcm_pulse.so`, поэтому `aurora/src/output.rs` говорит с PulseAudio напрямую через `libpulse-simple` (dlopen). Тестовый тон 440 Гц отыграл, поток виден в `pactl list sink-inputs`. Реальный трек — после входа (фаза 2). |
+| 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ✅ Обе библиотеки подключены через dlopen (`media.rs`): audioresource_init/acquire/release и displaykeepalive + прокрутка GLib-контекста в потоке media. На эмуляторе загружаются без ошибок; звонок и гашение экрана проверяются на устройстве. |
+| 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ✅ Общий `src/mpris.rs` поднимает `org.mpris.MediaPlayer2.yamusic_rs`: свойства Identity/DesktopEntry/PlaybackStatus/Metadata/Position/Volume, методы Play/Pause/PlayPause/Next/Previous/Seek/SetPosition, сигналы. Проверено `dbus-send` на эмуляторе. |
 | 0.9 | `open_url` (ya.ru/device), сеть/rustls в Sailjail, шрифты `assets.rs` + fontique (кириллица) | вход и шрифты работают | ⏳ Шрифты и кириллица работают. `xdg-open`/`gio` не стартуют из Sailjail (`--private-bin`), в образе эмулятора нет браузера; нужен D-Bus-вызов (0.9). Сеть/rustls не проверены. |
 | 0.10 | Минимальный RPM: spec, desktop, иконки, manifest, подпись, `rpm-validator` | пакет ставится и запускается | ✅ RPM собран через PSDK rpmbuild, подписан regular-ключом, `rpm-validator -p regular` пройден, установлен и запущен на эмуляторе. |
 
 **DoD:** на эмуляторе работает окно Slint с текстовым полем и Maliit, играет тестовый
 трек, пакет проходит валидатор. По итогам обновляются разделы 2 и 6 (риски).
 
-Итог фазы 0 на 2026-11-27: окно, touch, Maliit, RPM и валидатор — работают.
-Остались звук (0.6), бенчмарк (0.5), MPRIS/audioresource (0.7–0.8) и проверка
-сети/open_url на устройстве (0.9).
+Итог фазы 0 на 2026-11-27: окно, touch, Maliit, звук, MPRIS, RPM и валидатор —
+работают. Остались бенчмарк рендерера (0.5) и проверка сети/`open_url` на
+устройстве (0.9); поведение audioresource/keepalive — на реальном телефоне.
 
 ### Фаза 1 — Скелет порта (1–2 недели)
 
 - [x] `aurora/Cargo.toml` + lock (pin rev форка), `build.rs`, `main.rs`, `sys.rs`, `secret.rs`,
-  `output.rs`, `media.rs` (заглушки по API).
+  `output.rs` (PulseAudio), `media.rs` (MPRIS + audioresource + keepalive).
 - [x] Скрипты `build.sh` (cross → RPM → подпись → установка → запуск), `Cross.toml`,
   `.cargo/config.toml` (rpath, `--as-needed`, `--export-dynamic`).
 - [x] `aurora/README.md`: сборка, таргеты, ограничения, структура, лицензии сторонних
@@ -177,9 +177,44 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
    `SLINT_SCALE_FACTOR=2`; на aarch64 — scale композитора.
 7. CI: добавлен `.github/workflows/aurora-check.yml` (check/clippy/test без SDK).
 
-Открытые вопросы к следующей итерации: звук (0.6), бенчмарк software (0.5),
-MPRIS/audioresource/keepalive (0.7–0.8), проверка `open_url` и сети на
-устройстве (0.9), первый прогон CI.
+Открытые вопросы к следующей итерации: бенчмарк software (0.5), проверка
+`open_url` и сети на устройстве (0.9), первый прогон CI.
+
+### Журнал выполнения (2026-11-27, продолжение)
+
+1. Звук (0.6). В образе Авроры нет `libasound_module_pcm_pulse.so`, поэтому
+   ALSA/cpal не видят PulseAudio. `aurora/src/output.rs` переписан на
+   `libpulse-simple` (dlopen, `libloading`): микшер rodio отдаёт 48 кГц stereo
+   s16le в поток PulseAudio. В общий `src/output.rs` вынесена функция
+   `open_default()`, чтобы плеер не знал о бэкенде. Кнопка «Проверить звук» на
+   странице профиля играет тон 440 Гц: в `pactl list sink-inputs` появляется
+   поток «Яндекс Музыка RS».
+2. Плеер подключён к скелету: `Player::spawn`, таймер 300 мс обновляет
+   play/loading/progress, кнопки шлют `Cmd::PlayPause/Next/Prev`, seek —
+   `Player::seek`. Без входа плеер простаивает, но весь путь уже собран.
+3. MPRIS (0.8). `aurora/src/media.rs` запускает общий `src/mpris.rs`
+   (`mpris-server` + `async-io`): `org.mpris.MediaPlayer2.yamusic_rs` на
+   сессионной шине, свойства Identity/PlaybackStatus/Metadata/Position/Volume,
+   методы Play/Pause/PlayPause/Stop/Next/Previous/Seek/SetPosition, сигналы
+   PropertiesChanged/Seeked. Для Авроры через `APP_DESKTOP_ID` подставляется
+   `DesktopEntry=ru.lifeteo.yamusicrs`. Проверено `dbus-send` на эмуляторе:
+   имя на шине, Identity, DesktopEntry, Stopped, Volume 0.6, PlayPause отвечает.
+4. `libaudioresource` и `libkeepalive-glib` (0.7) подключены через dlopen.
+   audioresource_init(MEDIA) с колбэком: acquired=false → пауза, acquired=true →
+   `Cmd::Resume`, если паузу вызвала система. displaykeepalive стартует вместе
+   с воспроизведением; GLib-контекст прокручивается в потоке media, потому что
+   у приложения нет GLib main loop.
+5. Найдена несовместимость: zbus пайплайнит `NEGOTIATE_UNIX_FD`+`BEGIN`+Hello,
+   а `xdg-dbus-proxy` из firejail 0.9.72 на этом рвёт соединение
+   (`failed to read from socket`). Решение: в `sys::init` выставляется
+   `FLATPAK_ID` — zbus выбирает рукопожатие без пайплайна (эта же ветка
+   предназначена для flatpak). Проверено отдельным zbus-клиентом: через прокси
+   без флага — BrokenPipe, с флагом — 17 имён.
+6. В spec добавлен явный `Requires: libpulse-simple.so.0()(64bit)`: библиотека
+   грузится dlopen, и rpmbuild не выводит зависимость сам. Валидатор проходит.
+
+Открытые вопросы: бенчмарк рендерера (0.5), `open_url`/сеть на устройстве
+(0.9), поведение audioresource/keepalive на реальном телефоне, первый прогон CI.
 
 ### Фаза 2 — MVP (4–6 недель)
 
@@ -273,8 +308,9 @@ MPRIS/audioresource/keepalive (0.7–0.8), проверка `open_url` и сет
 | Эмулятор не стартует (kvm/render/EGL) | Снят для обычного запуска | Блокировал spike | `sfdk emulator start` без `--headless` работает; headless (`egl-headless`) оставлен отдельной задачей |
 | Форк `winit` отстаёт/несовместим с Slint 1.18 | Средняя | Высокое | pin rev, ребейз 0.30.12→0.30.13, тест `wayland-info` + hello |
 | Maliit не поднимается / ломает layout | Средняя | Высокое | тест в фазе 0, resize-логика из форка |
-| ALSA не играет в Sailjail | Средняя | Высокое | `libpulse`-бэкенд в `output.rs` (player не меняется) |
-| Нет управления на локскрине/фокусе | Средняя | Среднее | `libaudioresource` + `libkeepalive`; задокументировать ограничение |
+| ALSA не играет в Sailjail | Снят | Высокое | в образе нет `libasound_module_pcm_pulse.so`; `aurora/src/output.rs` говорит с PulseAudio через `libpulse-simple`, общий `player.rs` не менялся |
+| Нет управления на локскрине/фокусе | Снят | Среднее | MPRIS проверен на эмуляторе; `libaudioresource` + `libkeepalive` подключены, поведение звонка/экрана проверить на устройстве |
+| `xdg-dbus-proxy` рвёт zbus | Уже случилось | Блокировал MPRIS | zbus пайплайнит `NEGOTIATE_UNIX_FD`+`BEGIN`; включаем `FLATPAK_ID`, чтобы он отправлял команды по одной. Проверено на эмуляторе |
 | Производительность software-рендера на ARM | Средняя | Среднее | «Лёгкий» режим, бюджеты кэшей, `skia-software`/`skia-opengl` запасом |
 | DPI/масштаб | Средняя | Среднее | не хардкодить `SLINT_SCALE_FACTOR=2.0`; scale из композитора + эвристика. Сейчас: x86_64-эмулятор → 2, aarch64 → композитор; проверить на устройстве |
 | Несовместимый rpmbuild/подпись | Уже случилось | Блокирует установку | PSDK rpmbuild + `rpmsign-external` с gost-движком; `rpm-validator` проходит |
@@ -289,7 +325,9 @@ MPRIS/audioresource/keepalive (0.7–0.8), проверка `open_url` и сет
 
 - `cargo clippy --release --all-targets -- -D warnings` и `cargo test --release`
   для общего кода (без изменений) и для `aurora/`.
-- Компиляция Windows/Linux/Android-сборок не затронута (нет правок корня).
+- Компиляция Windows/Linux/Android-сборок не затронута: в общем коде только
+  вынесена `output::open_default()` и `NO_OUTPUT`; корневые `Cargo.toml`/lock
+  не менялись, `cargo check --all-targets` в корне проходит.
 - `rpm-validator -p regular` без ошибок; предупреждения разобраны.
 - Установка/удаление RPM, права 0600 у `config.json`, отсутствие записи вне песочницы.
 - Чек-лист UX: вход, выход, поиск, плейлисты, очередь, лайки, текст песни, локскрин,

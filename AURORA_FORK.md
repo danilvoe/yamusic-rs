@@ -11,7 +11,9 @@
   подключается через `#[path = "../../src/…"]`. Десктопный `gui.rs`, `discord.rs`,
   `tray.rs`, `smtc.rs` в сборку Авроры не входят.
 - Локальные отличия держим в `aurora/src`: `sys.rs`, `secret.rs`, `output.rs`,
-  `media.rs`. Их API совпадает с Android/десктопом, чтобы не править общий код.
+  `media.rs`. Их API совпадает с Android/десктопом; в общем коде только вынесена
+  точка входа аудиовыхода (`output::open_default`) и параметризован DesktopEntry
+  MPRIS, чтобы не дублировать плеер и сервер.
 - Форк `winit` (`lmaxyz/winit`, ветка `aurora`) зафиксирован по ревизии
   `897ac8db579a7df425baaffd185267744b397293` (0.30.12). Обновление — только
   вместе с прогоном на эмуляторе/устройстве.
@@ -23,8 +25,8 @@
 |---|---|
 | `sys.rs` | Нет JNI/Windows API: XDG-пути, `xdg-open`, hostname, общий экземпляр, `libappdir`/D-Bus на следующих этапах |
 | `secret.rs` | Sailjail уже изолирует `config.json`; `seal()` возвращает `None`, токен лежит в файле с правами 0600 |
-| `output.rs` | Сначала общий cpal/ALSA→Pulse; при проблемах в песочнице заменяется на `libpulse` без правок `player.rs` |
-| `media.rs` | Вместо Android MediaService: MPRIS, `libaudioresource`, `libkeepalive` (этапы 0.7–0.8) |
+| `output.rs` | В образе нет `libasound_module_pcm_pulse.so`, поэтому вместо cpal/ALSA — `libpulse-simple` через dlopen; `player.rs` видит тот же `Output` |
+| `media.rs` | Вместо Android MediaService: запускает общий `src/mpris.rs`, `libaudioresource`, `libkeepalive-glib` |
 | `ui/` | Мобильный UI на базе `android/ui`; перенос — фаза 2 |
 
 ## Статус
@@ -42,8 +44,12 @@
   появляется, окно перестраивается (1600 → 1129 px).
 - [x] RPM собирается, подписывается `regular`-ключом, проходит
   `rpm-validator -p regular`, ставится и запускается на эмуляторе.
-- [ ] Звук на эмуляторе (0.6).
-- [ ] MPRIS/audioresource/keepalive (0.7–0.8).
+- [x] Звук (0.6): `libpulse-simple` через dlopen, тестовый тон 440 Гц играет,
+  поток виден в `pactl list sink-inputs`.
+- [x] MPRIS (0.8): `org.mpris.MediaPlayer2.yamusicrs`, свойства и методы
+  проверены `dbus-send` на эмуляторе.
+- [x] audioresource/keepalive (0.7): библиотеки загружаются и
+  инициализируются; звонок и гашение экрана проверяются на устройстве.
 - [ ] `open_url`: `xdg-open`/`gio` вызываются, но Sailjail запускает приложение
   с `--private-bin`, внешние процессы не стартуют; в образе эмулятора ещё и
   нет браузера/обработчика https. Нужен D-Bus-вызов браузера (0.9).
@@ -54,6 +60,14 @@
 - `audb app launch` может вернуть `Timeout was reached`, пока на экране висит
   системный диалог разрешений. Нужно нажать «Разрешить» (координаты 264,500 в
   QMP 360×800), после чего приложение запускается под `firejail`.
+- `xdg-dbus-proxy` из firejail 0.9.72 не выдерживает пайплайн zbus
+  (`NEGOTIATE_UNIX_FD` + `BEGIN` + Hello) и рвёт соединение с
+  `failed to read from socket`. Поэтому `sys::init` выставляет `FLATPAK_ID`:
+  zbus уходит в ветку для flatpak и отправляет команды по одной. Проверено
+  отдельным клиентом: без флага — BrokenPipe, с флагом — 17 имён в ListNames.
+- MPRIS и другие D-Bus-сервисы приложения поднимаются только после того, как
+  пользователь разрешил `Audio` в первом диалоге. До этого `Audio.permission`
+  не подключён и `org.mpris.*` на шине нет.
 - Хостовый `rpmbuild` ALT (4.0.4) пишет пакет, который rpm 4.16 из PSDK и
   устройство не читают. `build.sh` собирает `rpmbuild` из Platform SDK с
   `LD_LIBRARY_PATH`, где сначала идут системные библиотеки.

@@ -6,7 +6,7 @@ use crate::api::{Account, Api, Batch, Res, Track, WaveSession, WAVE};
 use crate::config::log;
 use crate::eq::{Eq, EqParams};
 use crate::fade::{Fade, FadeOut};
-use crate::output::Output;
+use crate::output::{Output, NO_OUTPUT};
 use crate::stream::{Buf, Reader};
 use rodio::{Decoder, Sink, Source as _};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -341,19 +341,12 @@ fn open_surround() -> Option<Output> {
 /// Только выход по умолчанию: `try_default` при неудаче молча берёт любое другое устройство,
 /// и звук уходит, например, в неподключённый HDMI (#53).
 fn open_output() -> Result<Output, rodio::StreamError> {
-    use rodio::cpal::traits::HostTrait;
     #[cfg(windows)]
     if let Some(out) = open_surround() {
         return Ok(out);
     }
-    let dev = rodio::cpal::default_host().default_output_device().ok_or(rodio::StreamError::NoDevice)?;
-    Output::open(&dev)
+    crate::output::open_default()
 }
-
-#[cfg(windows)]
-const NO_OUTPUT: &str = "Не найдено аудиоустройство";
-#[cfg(not(windows))]
-const NO_OUTPUT: &str = "Не открылся звуковой выход по умолчанию. Для PipeWire нужен pipewire-alsa";
 
 /// Как часто записывать позицию играющего трека в Ynison.
 const YNISON_EVERY: Duration = Duration::from_secs(60);

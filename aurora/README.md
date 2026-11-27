@@ -5,8 +5,9 @@
 не меняются.
 
 Текущее состояние — **скелет (фаза 1)**: окно Slint через форк winit, нижняя
-навигация, мини-плеер, пустые страницы, RPM-упаковка и CI-проверка. Вход, поиск
-и звук подключаются на следующих этапах.
+навигация, мини-плеер, пустые страницы, RPM-упаковка и CI-проверка. Звук,
+MPRIS и системные ресурсы Авроры подключены; вход, API-запросы и настоящий
+плеер — следующие этапы.
 
 ## Требования
 
@@ -57,6 +58,11 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
 - Скелет открывается во весь экран, нижняя навигация и мини-плеер работают.
 - Поле поиска получает фокус, клавиатура Maliit появляется, окно
   перестраивается (1600 → 1129 px по высоте).
+- Звук: кнопка «Проверить звук (2 с)» на странице профиля играет тон 440 Гц
+  через `libpulse-simple`; поток «Яндекс Музыка RS» виден в
+  `pactl list sink-inputs`.
+- MPRIS: `org.mpris.MediaPlayer2.yamusic_rs` на сессионной шине отвечает на
+  `dbus-send` (Identity, DesktopEntry, PlaybackStatus, Volume, PlayPause).
 - RPM подписан, `rpm-validator -p regular` проходит, пакет ставится через APM
   и запускается под `firejail`.
 
@@ -97,17 +103,28 @@ aurora/
   src/
     lib.rs          #[path] на общий src/, запуск окна
     main.rs
-    sys.rs          XDG-пути, open_url, hostname, память
+    sys.rs          XDG-пути, open_url, hostname, память, FLATPAK_ID для zbus
     secret.rs       seal/open/forget = None → токен в config.json (0600)
-    output.rs       пока общий cpal/ALSA→Pulse, затем libpulse
-    media.rs        заглушка MPRIS/audioresource/keepalive
+    output.rs       PulseAudio напрямую через libpulse-simple (dlopen)
+    media.rs        MPRIS, libaudioresource, libkeepalive-glib
   ui/app.slint      окно, навигация, мини-плеер, пустые страницы
   rpm/              spec, desktop, иконки 86/108/128/172, manifest.json
 ```
 
 ## Ограничения текущего этапа
 
-- Нет входа, API-запросов, звука и MPRIS: это заглушки.
+- Нет входа и API-запросов: плеер создан, но без токена простаивает;
+  «Проверить звук» — единственное реальное воспроизведение.
+- Звук идёт не через ALSA/cpal, а через `libpulse-simple`: в образе Авроры нет
+  `libasound_module_pcm_pulse.so`. Зависимость объявлена в spec явно, потому
+  что dlopen не создаёт `DT_NEEDED`.
+- `libaudioresource` и `libkeepalive-glib` подключены через dlopen. На
+  эмуляторе они загружаются, но звонок и гашение экрана нужно проверить на
+  устройстве; keepalive дополнительно крутит GLib-контекст в потоке media.
+- MPRIS поднимается только после разрешения `Audio` в первом диалоге
+  (до этого Sailjail не подключает `Audio.permission`).
+- `sys::init` выставляет `FLATPAK_ID`: иначе zbus пайплайнит
+  `NEGOTIATE_UNIX_FD` и `xdg-dbus-proxy` из firejail 0.9.72 рвёт соединение.
 - Нет `libappdir` и D-Bus `DeviceInfo`: используются XDG-пути, а `hostname`
   в песочнице недоступен.
 - `open_url` вызывает `xdg-open`, затем `gio open`. В Sailjail приложение

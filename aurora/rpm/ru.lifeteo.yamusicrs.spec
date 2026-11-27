@@ -10,6 +10,9 @@ Release:    1
 License:    GPL-3.0-only
 URL:        https://github.com/danilvoe/yamusic-rs
 Group:      Applications/Multimedia
+# libpulse-simple загружается через dlopen, поэтому rpmbuild не увидит
+# зависимость сам: объявляем её явно.
+Requires:   libpulse-simple.so.0()(64bit)
 
 %description
 Неофициальный клиент Яндекс Музыки на Rust и Slint для ОС Аврора.

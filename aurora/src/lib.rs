@@ -39,6 +39,8 @@ mod images;
 #[path = "../../src/landing.rs"]
 #[allow(dead_code)]
 mod landing;
+#[path = "../../src/mpris.rs"]
+mod mpris;
 #[path = "../../src/net.rs"]
 #[allow(dead_code)]
 mod net;
@@ -72,7 +74,9 @@ mod secret;
 mod sys;
 
 use config::log;
+use player::{Cmd, Player};
 use slint::ComponentHandle;
+use std::time::Duration;
 
 slint::include_modules!();
 
@@ -87,34 +91,65 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // На телефоне окно занимает весь экран; на эмуляторе это просто 360×800.
     ui.window().set_fullscreen(true);
 
-    let weak = ui.as_weak();
-    ui.global::<Now>().on_play_pause(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let now = ui.global::<Now>();
-        now.set_playing(!now.get_playing());
-        log("плеер: play/pause (скелет, звук появится на этапе 0.6)");
-    });
+    // Плеер живёт в своём потоке. Входа пока нет, поэтому он простаивает, но
+    // MPRIS и системные ресурсы уже подключаются как на устройстве.
+    let player = Player::spawn(std::sync::Arc::new(|| {}));
+    media::start(player.clone());
 
-    let weak = ui.as_weak();
-    ui.global::<Now>().on_next(move || {
-        if weak.upgrade().is_some() {
-            log("плеер: следующий трек (скелет)");
-        }
-    });
+    {
+        let player = player.clone();
+        ui.global::<Now>().on_play_pause(move || {
+            player.send(Cmd::PlayPause);
+            log("плеер: play/pause");
+        });
+    }
 
-    let weak = ui.as_weak();
-    ui.global::<Now>().on_prev(move || {
-        if weak.upgrade().is_some() {
-            log("плеер: предыдущий трек (скелет)");
-        }
-    });
+    {
+        let player = player.clone();
+        ui.global::<Now>().on_next(move || {
+            player.send(Cmd::Next);
+            log("плеер: следующий трек");
+        });
+    }
 
-    let weak = ui.as_weak();
-    ui.global::<Now>().on_seek(move |value| {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<Now>().set_progress(value.clamp(0.0, 1.0));
-        }
-    });
+    {
+        let player = player.clone();
+        ui.global::<Now>().on_prev(move || {
+            player.send(Cmd::Prev);
+            log("плеер: предыдущий трек");
+        });
+    }
+
+    {
+        let player = player.clone();
+        ui.global::<Now>().on_seek(move |value| {
+            let s = player.state();
+            if s.duration > 0.0 {
+                player.seek(value.clamp(0.0, 1.0) * s.duration);
+            }
+        });
+    }
+
+    // Скелет UI рисует состояние плеера по общему `Shared`.
+    let timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let s = player.state();
+            let now = ui.global::<Now>();
+            now.set_playing(s.playing);
+            now.set_loading(s.loading);
+            if let Some(track) = &s.track {
+                now.set_title(track.title.clone().into());
+                now.set_artists(track.artists.clone().into());
+            }
+            if s.duration > 0.0 {
+                now.set_progress((s.position / s.duration).clamp(0.0, 1.0));
+            }
+        });
+    }
 
     let weak = ui.as_weak();
     ui.on_select_tab(move |tab| {
@@ -125,6 +160,27 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
+    ui.on_test_sound(|| {
+        std::thread::Builder::new()
+            .name("sound-test".into())
+            .spawn(|| {
+                use rodio::{Source as _, Sink};
+                let out = match output::open_default() {
+                    Ok(out) => out,
+                    Err(e) => return log(format!("звук: выход не открылся: {e}")),
+                };
+                log(format!("звук: тестовый тон 440 Гц, {} Гц, 2 с", out.sample_rate()));
+                let sink: Sink = out.sink();
+                sink.append(
+                    rodio::source::SineWave::new(440.0)
+                        .take_duration(std::time::Duration::from_secs(2))
+                        .amplify(0.2),
+                );
+                sink.sleep_until_end();
+                log("звук: тестовый тон отыграл");
+            })
+            .ok();
+    });
 
     ui.run()
 }

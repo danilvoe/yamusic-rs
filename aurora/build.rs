@@ -7,6 +7,7 @@ use std::{env, path::PathBuf};
 
 fn main() {
     println!("cargo:rustc-env=APP_NAME=Яндекс Музыка RS");
+    println!("cargo:rustc-env=APP_DESKTOP_ID=ru.lifeteo.yamusicrs");
     slint_build::compile("ui/app.slint").expect("slint: ui/app.slint");
 
     // Если библиотеки когда-нибудь поедут рядом с приложением, rpath уже готов.
