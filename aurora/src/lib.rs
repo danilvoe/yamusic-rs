@@ -73,6 +73,7 @@ mod output;
 #[allow(dead_code)]
 mod secret;
 mod sys;
+mod tone;
 
 use config::log;
 use player::{Cmd, Player};
@@ -199,27 +200,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
-    ui.on_test_sound(|| {
-        std::thread::Builder::new()
-            .name("sound-test".into())
-            .spawn(|| {
-                use rodio::{Source as _, Sink};
-                let out = match output::open_default() {
-                    Ok(out) => out,
-                    Err(e) => return log(format!("звук: выход не открылся: {e}")),
-                };
-                log(format!("звук: тестовый тон 440 Гц, {} Гц, 2 с", out.sample_rate()));
-                let sink: Sink = out.sink();
-                sink.append(
-                    rodio::source::SineWave::new(440.0)
-                        .take_duration(std::time::Duration::from_secs(2))
-                        .amplify(0.2),
-                );
-                sink.sleep_until_end();
-                log("звук: тестовый тон отыграл");
-            })
-            .ok();
-    });
+    ui.on_test_sound(tone::start);
 
     // Диагностика первого экрана на устройстве: какой размер окна выдал
     // композитор. Полезно при разборе жалоб «не запускается».

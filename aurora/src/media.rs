@@ -15,13 +15,30 @@ use crate::player::{Cmd, Player, Shared};
 use libloading::Library;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 /// Плеер что-то изменил. MPRIS сам опрашивает состояние раз в 500 мс, а
 /// системные ресурсы — раз в 400 мс; отдельный сигнал не нужен.
 pub fn changed() {}
+
+/// Ручное воспроизведение вне `Player` (тестовый MP3): пока флаг стоит,
+/// платформенный поток держит аудиоресурс и экран, как при обычной музыке.
+static MANUAL_PLAYING: AtomicBool = AtomicBool::new(false);
+
+/// Что делать при звонке, если играет ручной тест. `true` — звук вернулся,
+/// `false` — система забрала аудио.
+type ManualCallback = Arc<dyn Fn(bool) + Send + Sync>;
+static MANUAL_CALLBACK: Mutex<Option<ManualCallback>> = Mutex::new(None);
+
+pub fn set_manual_playing(playing: bool) {
+    MANUAL_PLAYING.store(playing, Ordering::SeqCst);
+}
+
+pub fn set_manual_callback(callback: Option<ManualCallback>) {
+    *MANUAL_CALLBACK.lock().unwrap() = callback;
+}
 
 /// Подключить MPRIS и системные ресурсы. Вызывать один раз после создания плеера.
 pub fn start(player: Player) {
@@ -68,7 +85,7 @@ fn platform(player: Player) {
     loop {
         thread::sleep(Duration::from_millis(400));
         platform.tick();
-        let now = state(&player).playing;
+        let now = state(&player).playing || MANUAL_PLAYING.load(Ordering::SeqCst);
         if now != playing {
             playing = now;
             platform.set_playing(now);
@@ -87,11 +104,19 @@ struct Platform {
     audio: Option<AudioResource>,
     keepalive: Option<KeepAlive>,
     playing: bool,
+    ticks: u32,
+    kicked: bool,
 }
 
 impl Platform {
     fn new(player: Player) -> Platform {
-        Platform { audio: AudioResource::new(player), keepalive: KeepAlive::new(), playing: false }
+        Platform {
+            audio: AudioResource::new(player),
+            keepalive: KeepAlive::new(),
+            playing: false,
+            ticks: 0,
+            kicked: false,
+        }
     }
 
     fn set_playing(&mut self, playing: bool) {
@@ -117,6 +142,25 @@ impl Platform {
 
     /// GLib-таймеры libkeepalive крутятся на этом же потоке.
     fn tick(&mut self) {
+        self.ticks = self.ticks.wrapping_add(1);
+        let available = self.audio.as_ref().map(AudioResource::available).unwrap_or(true);
+        if self.playing {
+            if available {
+                self.kicked = false;
+            } else {
+                if !self.kicked {
+                    log("медиа: звук забрали (звонок) — перезапрашиваю ресурс");
+                    self.kicked = true;
+                }
+                // libresource не всегда присылает advice после звонка, если
+                // запрос уже отправлен. Раз в ~2,4 с сбрасываем и просим заново.
+                if self.ticks.is_multiple_of(6) {
+                    if let Some(audio) = &self.audio {
+                        audio.kick();
+                    }
+                }
+            }
+        }
         if let Some(keepalive) = &mut self.keepalive {
             keepalive.tick();
         }
@@ -126,6 +170,8 @@ impl Platform {
 struct AudioState {
     player: Mutex<Player>,
     paused_by_system: AtomicBool,
+    /// Последний advice: `true` — звук можно играть, `false` — забрали (звонок).
+    available: AtomicBool,
 }
 
 type AudioInit = unsafe extern "C" fn(i32, Option<AudioCallback>, *mut c_void) -> *mut c_void;
@@ -182,8 +228,11 @@ impl AudioResource {
                     return None;
                 }
             };
-            let mut state =
-                Box::new(AudioState { player: Mutex::new(player), paused_by_system: AtomicBool::new(false) });
+            let mut state = Box::new(AudioState {
+                player: Mutex::new(player),
+                paused_by_system: AtomicBool::new(false),
+                available: AtomicBool::new(true),
+            });
             let user = &mut *state as *mut AudioState as *mut c_void;
             // AUDIO_RESOURCE_MEDIA = 2.
             let resource = init(2, Some(acquired), user);
@@ -202,6 +251,18 @@ impl AudioResource {
     fn release(&self) {
         unsafe { (self.release_fn)(self.resource) }
     }
+
+    fn available(&self) -> bool {
+        self.state.available.load(Ordering::SeqCst)
+    }
+
+    /// Перезапросить ресурс. libresource не присылает advice после звонка,
+    /// если запрос уже был отправлен: `acquire` при выставленном флаге — no-op.
+    /// Поэтому сбрасываем и запрашиваем заново.
+    fn kick(&self) {
+        self.release();
+        self.acquire();
+    }
 }
 
 impl Drop for AudioResource {
@@ -213,10 +274,17 @@ impl Drop for AudioResource {
 /// Система забрала звук (звонок) или вернула его. Плеер ставим на паузу и
 /// снимаем её только если паузу вызвали мы, а не пользователь.
 unsafe extern "C" fn acquired(_resource: *mut c_void, acquired: bool, user: *mut c_void) {
+    // Ручной тест (MP3) не связан с `Player`, ему колбэк нужен отдельно.
+    let manual = MANUAL_CALLBACK.lock().unwrap().clone();
+    if let Some(callback) = manual {
+        callback(acquired);
+    }
+
     if user.is_null() {
         return;
     }
     let state = &*(user as *const AudioState);
+    state.available.store(acquired, Ordering::SeqCst);
     let player = state.player.lock().unwrap();
     let playing = player.state().playing;
     if acquired {

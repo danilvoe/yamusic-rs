@@ -95,7 +95,7 @@ host-бинарники, собранные в контейнере со ста�
 
 ## Проверено на устройстве
 
-TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-20:
+TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-22:
 
 - Установка через APM (`ru.omp.APM.Install`); файлы в
   `/opt/app/ru.lifeteo.yamusicrs/`.
@@ -110,7 +110,13 @@ TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-20:
   две правки форка winit — `PortraitOrientation` и
   `set_buffer_transform(Normal)` — и Skia вместо software-рендерера.
   Подробности — в `AURORA_FORK.md` и журнале `AURORA_PLAN.md`.
-- MPRIS, звук, звонок/keepalive, `open_url` и сеть на устройстве ещё не
+- Звук и сеть: кнопка «Проверить звонок (MP3)» скачивает 8,7 МБ по HTTPS и
+  играет через `libpulse-simple`; rustls и декодирование MP3 в Sailjail
+  работают.
+- Звонок: `libaudioresource` забирает аудио — трек ставится на паузу, после
+  звонка продолжается (`аудио-ресурс забран/получен` в журнале).
+- `open_url`: кнопка «Открыть ya.ru/device» открывает браузер по умолчанию.
+- MPRIS с реальным треком, keepalive при погашенном экране и вход/API ещё не
   проверялись.
 
 ## Эмулятор
@@ -176,6 +182,13 @@ aurora/
   обработчика `x-scheme-handler/https`, поэтому возвращается `Operation failed`
   и в лог пишется резервная попытка `xdg-open`/`gio` (в Sailjail — EACCES).
   На устройстве ссылку `ya.ru/device` должен открыть браузер по умолчанию.
+- Кнопка «Проверить звонок (MP3)» скачивает SoundHelix Song 1 (CC BY 4.0)
+  и повторяет его до 10 минут через `audioresource`: входящий звонок ставит
+  трек на паузу, после звонка воспроизведение продолжается. Повторное
+  нажатие останавливает тест. Так проверяются HTTPS/rustls, декодирование
+  MP3 и обработка звонка. Если после разговора система не присылает
+  финальный advice, приложение раз в ~2,4 с перезапрашивает аудиоресурс
+  (`release`+`acquire`), и воспроизведение продолжается.
 - По умолчанию — `renderer-skia`: без него окно не открывается с лончера.
   `renderer-software` остался фичей `software` для CI/хоста; в нём тени
   (`draw_box_shadow`) не рисуются.
@@ -195,4 +208,8 @@ aurora/
 - `maliit` (зависимость форка winit) — MIT/Apache-2.0.
 - Шаблоны spec/desktop/иконок — Apache-2.0 (`auroraos-rs/slint-aurora-template`,
   `keygenqt/aurora-rs`).
+- `lmaxyz/glutin` — Apache-2.0/MIT, ветка `aurora_device_fix`.
+- `Skia` — BSD-3-Clause, `skia-safe`/`skia-bindings` — MIT.
+- Тестовый трек SoundHelix Song 1 (`soundhelix.com`) — CC BY 4.0;
+  используется только кнопкой «Проверить звонок (MP3)», в RPM не входит.
 - Сам проект — GPL-3.0-only.
