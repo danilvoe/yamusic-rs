@@ -124,7 +124,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | 0.6 | Аудио: cpal/ALSA→Pulse; затем при необходимости `libpulse-simple` | стабильное воспроизведение | ✅ В образе нет `libasound_module_pcm_pulse.so`, поэтому `aurora/src/output.rs` говорит с PulseAudio напрямую через `libpulse-simple` (dlopen). Тестовый тон 440 Гц отыграл, поток виден в `pactl list sink-inputs`. Реальный трек — после входа (фаза 2). |
 | 0.7 | `libaudioresource` (пауза на звонок) + `libkeepalive` (игра при погашенном экране) | корректное поведение | ✅ Обе библиотеки подключены через dlopen (`media.rs`): audioresource_init/acquire/release и displaykeepalive + прокрутка GLib-контекста в потоке media. На эмуляторе загружаются без ошибок; звонок и гашение экрана проверяются на устройстве. |
 | 0.8 | MPRIS: `src/mpris.rs` на сессионной шине, кнопки на экране блокировки | работает / задокументировано ограничение | ✅ Общий `src/mpris.rs` поднимает `org.mpris.MediaPlayer2.yamusic_rs`: свойства Identity/DesktopEntry/PlaybackStatus/Metadata/Position/Volume, методы Play/Pause/PlayPause/Next/Previous/Seek/SetPosition, сигналы. Проверено `dbus-send` на эмуляторе. |
-| 0.9 | `open_url` (ya.ru/device), сеть/rustls в Sailjail, шрифты `assets.rs` + fontique (кириллица) | вход и шрифты работают | ⏳ Шрифты и кириллица работают. `xdg-open`/`gio` не стартуют из Sailjail (`--private-bin`), в образе эмулятора нет браузера; нужен D-Bus-вызов (0.9). Сеть/rustls не проверены. |
+| 0.9 | `open_url` (ya.ru/device), сеть/rustls в Sailjail, шрифты `assets.rs` + fontique (кириллица) | вход и шрифты работают | ⏳ Шрифты и кириллица работают. `open_url` теперь вызывает интент `OpenURI` через `ru.omp.RuntimeManager` (`requestData[\"uri\"]`), как Aurora WebView. В эмуляторе нет браузера/обработчика, поэтому возвращается `Operation failed`; на устройстве проверить. Резервные `xdg-open`/`gio` в Sailjail дают EACCES. Сеть/rustls не проверены. |
 | 0.10 | Минимальный RPM: spec, desktop, иконки, manifest, подпись, `rpm-validator` | пакет ставится и запускается | ✅ RPM собран через PSDK rpmbuild, подписан regular-ключом, `rpm-validator -p regular` пройден, установлен и запущен на эмуляторе. |
 
 **DoD:** на эмуляторе работает окно Slint с текстовым полем и Maliit, играет тестовый
@@ -212,9 +212,16 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
    без флага — BrokenPipe, с флагом — 17 имён.
 6. В spec добавлен явный `Requires: libpulse-simple.so.0()(64bit)`: библиотека
    грузится dlopen, и rpmbuild не выводит зависимость сам. Валидатор проходит.
+7. `open_url` (0.9): вместо `xdg-open` — интент `OpenURI` через
+   `ru.omp.RuntimeManager.Intents1.InvokeIntent`, URL в `requestData["uri"]`
+   (так же делает Aurora WebView). Base.permission разрешает этот вызов.
+   В эмуляторе нет браузера, поэтому интент возвращает `Operation failed`;
+   резервные `xdg-open`/`gio` дают EACCES из-за `--private-bin`. Проверка
+   открытия ссылки — на устройстве.
 
-Открытые вопросы: бенчмарк рендерера (0.5), `open_url`/сеть на устройстве
-(0.9), поведение audioresource/keepalive на реальном телефоне, первый прогон CI.
+Открытые вопросы: бенчмарк рендерера (0.5), открытие ссылки и сеть/rustls на
+устройстве (0.9), поведение audioresource/keepalive на реальном телефоне,
+первый прогон CI.
 
 ### Фаза 2 — MVP (4–6 недель)
 
@@ -314,7 +321,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 | Производительность software-рендера на ARM | Средняя | Среднее | «Лёгкий» режим, бюджеты кэшей, `skia-software`/`skia-opengl` запасом |
 | DPI/масштаб | Средняя | Среднее | не хардкодить `SLINT_SCALE_FACTOR=2.0`; scale из композитора + эвристика. Сейчас: x86_64-эмулятор → 2, aarch64 → композитор; проверить на устройстве |
 | Несовместимый rpmbuild/подпись | Уже случилось | Блокирует установку | PSDK rpmbuild + `rpmsign-external` с gost-движком; `rpm-validator` проходит |
-| `open_url` не работает в Sailjail | Средняя | Низкое | `--private-bin` блокирует `xdg-open`/`gio`; перейти на D-Bus-вызов браузера, на эмуляторе открывать ссылку на хосте |
+| `open_url` не работает в Sailjail | Снят (нужна проверка на устройстве) | Низкое | интент `OpenURI` через RuntimeManager; резервные `xdg-open`/`gio` блокированы `--private-bin`, в эмуляторе нет браузера |
 | Дрейф UI относительно Android | Высокая | Среднее | общий `mobile/` (если примут) или регулярный перенос |
 | Апстрим откажет | Средняя | Низкое (по дизайну) | форк продолжается, общие PR отдельно |
 | RuStore/бренд Яндекса | Средняя | Среднее | сайдлоад, дисклеймер, отдельная оценка публикации |
@@ -342,5 +349,7 @@ mpris?, update?`. `gui.rs` (4941 строка, десктоп) не включа
 2. ✅ `wayland-info` на устройстве: `wl_shell` есть, `xdg_wm_base` нет,
    `wl_seat` v4 с touch, `zwp_text_input_manager_v2`, output 720×1600.
 3. ✅ Скелет `aurora/`: `Cargo.toml` + pin `winit` rev + `renderer-software` + hello-окно.
-4. ⏳ Maliit проверен (клавиатура и resize работают); звук (cpal→Pulse) — следующий шаг.
+4. ✅ Maliit (клавиатура и resize), звук через `libpulse-simple`, MPRIS,
+   audioresource/keepalive, интент `OpenURI` — проверены на эмуляторе,
+   кроме поведения звонка/экрана и открытия ссылки (нужно устройство).
 5. ✅ Ветка `aurora` и `AURORA_FORK.md`; план — в этот файл.

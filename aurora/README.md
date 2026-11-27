@@ -127,11 +127,11 @@ aurora/
   `NEGOTIATE_UNIX_FD` и `xdg-dbus-proxy` из firejail 0.9.72 рвёт соединение.
 - Нет `libappdir` и D-Bus `DeviceInfo`: используются XDG-пути, а `hostname`
   в песочнице недоступен.
-- `open_url` вызывает `xdg-open`, затем `gio open`. В Sailjail приложение
-  запускается с `--private-bin=ru.lifeteo.yamusicrs`, и запуск внешних
-  процессов не проходит; в образе эмулятора вдобавок нет браузера и
-  обработчика `x-scheme-handler/https`. Следующий шаг — D-Bus-вызов браузера,
-  а не `spawn`. Пока ссылку `ya.ru/device` нужно открыть на хосте.
+- `open_url` вызывает интент `OpenURI` через `ru.omp.RuntimeManager`
+  (`requestData["uri"]`), как Aurora WebView. В эмуляторе нет браузера и
+  обработчика `x-scheme-handler/https`, поэтому возвращается `Operation failed`
+  и в лог пишется резервная попытка `xdg-open`/`gio` (в Sailjail — EACCES).
+  На устройстве ссылку `ya.ru/device` должен открыть браузер по умолчанию.
 - `renderer-software`: тени (`draw_box_shadow`) не рисуются, анимации волны
   будут градиентными без GL.
 - `libasound`/`libxkbcommon` исключены из `Requires` в spec: на устройстве они

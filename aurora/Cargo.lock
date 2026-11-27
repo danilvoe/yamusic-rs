@@ -6409,6 +6409,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tungstenite",
+ "zbus",
 ]
 
 [[package]]

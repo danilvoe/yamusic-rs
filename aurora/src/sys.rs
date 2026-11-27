@@ -113,22 +113,55 @@ pub fn hostname() -> Option<String> {
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-/// Открыть ссылку в браузере. `xdg-open` есть в базовой поставке Авроры;
-/// если его нет, пробуем `gio open`.
+/// Открыть ссылку в браузере. На Авроре это интент `OpenURI` через
+/// RuntimeManager (Base.permission разрешает его в Sailjail). Запасной путь —
+/// `xdg-open`/`gio`, но внешние процессы в песочнице обычно запрещены.
 pub fn open_url(url: &str) {
     let Some(url) = crate::client::browser_url(url) else { return };
-    for (cmd, args) in [("xdg-open", vec![url.as_str()]), ("gio", vec!["open", url.as_str()])] {
-        if Command::new(cmd)
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .is_ok()
-        {
-            return;
+    // Интент может показывать выбор приложения, поэтому не держим UI-поток.
+    let _ = std::thread::Builder::new().name("open-url".into()).spawn(move || open_url_blocking(&url));
+}
+
+fn open_url_blocking(url: &str) {
+    if let Err(e) = intent_open(url) {
+        crate::config::log(format!("интент OpenURI ({url}): {e}"));
+    } else {
+        crate::config::log(format!("ссылка отправлена в браузер: {url}"));
+        return;
+    }
+    // Резерв: если RuntimeManager недоступен (старая прошивка, эмулятор без
+    // intentresolver), пробуем обычные обработчики. В Sailjail они обычно
+    // блокированы, поэтому ошибки пишем в лог.
+    let mut errors = Vec::new();
+    for (cmd, args) in [("xdg-open", vec![url]), ("gio", vec!["open", url])] {
+        match Command::new(cmd).args(args).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(_) => return,
+            Err(e) => errors.push(format!("{cmd}: {e}")),
         }
     }
-    crate::config::log(format!("не удалось открыть {url}"));
+    crate::config::log(format!("не удалось открыть {url}: {}", errors.join("; ")));
+}
+
+/// Интент `OpenURI`: URL передаётся в `requestData["uri"]`, имя интента —
+/// `OpenURI`. Так же открывает ссылки Aurora WebView (`IntentsController`).
+fn intent_open(url: &str) -> Result<(), String> {
+    use std::collections::HashMap;
+    use zbus::zvariant::{OwnedValue, Value};
+    let connection = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let mut request = HashMap::new();
+    let uri = OwnedValue::try_from(Value::from(url)).map_err(|e| e.to_string())?;
+    request.insert("uri".to_string(), uri);
+    let hints: HashMap<String, OwnedValue> = HashMap::new();
+    connection
+        .call_method(
+            Some("ru.omp.RuntimeManager"),
+            "/ru/omp/RuntimeManager/Intents1",
+            Some("ru.omp.RuntimeManager.Intents1"),
+            "InvokeIntent",
+            &("OpenURI", hints, request),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Скопировать текст в буфер обмена (для «Поделиться ссылкой»).
