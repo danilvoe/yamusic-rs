@@ -33,6 +33,8 @@ export struct Row {
     subtitle: string,
     cover: image,
     explicit: bool,
+    // Круглая обложка: исполнители в коллекции и похожие на странице артиста.
+    round: bool,
 }
 
 /// Строка плоской ленты главной: заголовок блока или элемент блока.
@@ -78,8 +80,13 @@ export global Now {
     in-out property <bool> lyrics-loading: false;
     in-out property <bool> lyrics-synced: false;
     in-out property <[string]> lyrics-rows;
+    // Время каждой строки синхронного текста: тап переходит на него.
+    in-out property <[float]> lyric-times;
     in-out property <int> lyric: -1;
     in-out property <bool> has-lyrics: false;
+    // Авторы и источник текста: показываются мелким шрифтом под строками.
+    in-out property <string> lyrics-writers: "";
+    in-out property <string> lyrics-source: "";
     // Панель очереди в полноэкранном плеере. Строки строит Rust из
     // `Shared.upcoming`; здесь только показ и выбор.
     in-out property <bool> queue-open: false;
@@ -91,6 +98,7 @@ export global Now {
     callback like();
     callback share();
     callback seek(float);
+    callback seek-lyric(int);
     callback toggle-repeat();
     callback toggle-shuffle();
     callback toggle-queue();
@@ -306,6 +314,8 @@ component HomePage inherits Rectangle {
 component SegmentButton inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
+    // Меньше 12px — только в плотном ряду сегментов коллекции.
+    in property <length> text-size: 12px;
     callback clicked();
 
     height: 36px;
@@ -315,10 +325,11 @@ component SegmentButton inherits Rectangle {
     Text {
         text: root.label;
         color: root.selected ? Theme.on-accent : Theme.sub;
-        font-size: 12px;
+        font-size: root.text-size;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
     segment-ta := TouchArea {
         width: parent.width;
@@ -339,7 +350,7 @@ component TrackRow inherits Rectangle {
         y: 8px;
         width: 48px;
         height: 48px;
-        border-radius: 8px;
+        border-radius: root.item.round ? 24px : 8px;
         background: Theme.cover;
         clip: true;
 
@@ -461,25 +472,35 @@ component CollectionPage inherits Rectangle {
 
         if !root.detail-open: HorizontalLayout {
             height: 36px;
-            spacing: 8px;
+            spacing: 6px;
 
             SegmentButton {
                 label: "Плейлисты";
+                text-size: 11px;
                 selected: root.segment == 0;
                 horizontal-stretch: 1;
                 clicked => { root.select(0); }
             }
             SegmentButton {
                 label: "Мне нравится";
+                text-size: 11px;
                 selected: root.segment == 1;
                 horizontal-stretch: 1;
                 clicked => { root.select(1); }
             }
             SegmentButton {
                 label: "Альбомы";
+                text-size: 11px;
                 selected: root.segment == 2;
                 horizontal-stretch: 1;
                 clicked => { root.select(2); }
+            }
+            SegmentButton {
+                label: "Артисты";
+                text-size: 11px;
+                selected: root.segment == 3;
+                horizontal-stretch: 1;
+                clicked => { root.select(3); }
             }
         }
 
@@ -493,7 +514,7 @@ component CollectionPage inherits Rectangle {
                         ? root.error
                         : root.detail-open
                             ? (root.segment == 2 ? "В альбоме пока нет треков" : "В плейлисте пока нет треков")
-                            : root.segment == 1 ? "Пока нет любимых треков" : root.segment == 2 ? "Альбомов пока нет" : "Плейлистов пока нет";
+                            : root.segment == 1 ? "Пока нет любимых треков" : root.segment == 2 ? "Альбомов пока нет" : root.segment == 3 ? "Нет любимых исполнителей" : "Плейлистов пока нет";
             color: root.error != "" ? #ff8a80 : Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
@@ -1825,6 +1846,14 @@ component PlayerOverlay inherits Rectangle {
                         font-weight: 700;
                         color: self.active ? Theme.accent : (i < Now.lyric ? Theme.muted : Theme.sub);
                         animate color { duration: 300ms; }
+                        // Тап по строке переводит воспроизведение на её время.
+                        TouchArea {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            clicked => { Now.seek-lyric(i); }
+                        }
                         init => {
                             if self.active {
                                 root.lyrics-target = self.y;
@@ -1860,6 +1889,16 @@ component PlayerOverlay inherits Rectangle {
                         color: Theme.text;
                     }
                 }
+            }
+
+            // Авторы и источник: мелкая подпись под строками, не мешает прокрутке.
+            if Now.lyrics-writers != "" || Now.lyrics-source != "": Text {
+                text: (Now.lyrics-writers != "" ? "Авторы: " + Now.lyrics-writers : "")
+                    + (Now.lyrics-writers != "" && Now.lyrics-source != "" ? "\n" : "")
+                    + (Now.lyrics-source != "" ? "Источник: " + Now.lyrics-source : "");
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
             }
         }
     }
@@ -2013,6 +2052,209 @@ component PlayerOverlay inherits Rectangle {
     }
 }
 
+/// Страница исполнителя: круглая аватарка, популярные треки, альбомы и
+/// похожие. Навигация по похожим кладёт исполнителей в стек `artist::open`.
+component ArtistPage inherits Rectangle {
+    in property <bool> loading: false;
+    in property <string> error: "";
+    in property <string> name: "";
+    in property <string> listeners: "";
+    in property <image> avatar;
+    in property <[Row]> tracks;
+    in property <[Row]> albums;
+    in property <[Row]> similar;
+    callback back();
+    callback play-all();
+    callback play-track(int);
+    callback open-album(int);
+    callback open-similar(int);
+    callback retry();
+
+    background: Theme.bg;
+
+    // Слой непрозрачный: пустые тапы не должны попадать на страницы под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: artist-back-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                artist-back-ta := TouchArea {
+                    clicked => { root.back(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: "Исполнитель";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            visible: root.loading || (root.error != "" && !root.loading);
+            text: root.loading ? "Загружаем исполнителя…" : root.error;
+            color: root.error != "" ? #ff8a80 : Theme.sub;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        if root.error != "": Rectangle {
+            width: 140px;
+            height: 38px;
+            border-radius: 19px;
+            background: artist-retry-ta.pressed ? Theme.pressed : Theme.card;
+            Text {
+                text: "Повторить";
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            artist-retry-ta := TouchArea {
+                clicked => { root.retry(); }
+            }
+        }
+
+        if !root.loading && root.error == "": Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height;
+
+            body := VerticalLayout {
+                width: parent.width;
+                spacing: 12px;
+
+                Rectangle {
+                    height: 96px;
+                    background: transparent;
+
+                    Rectangle {
+                        x: (parent.width - 96px) / 2;
+                        width: 96px;
+                        height: 96px;
+                        border-radius: 48px;
+                        background: Theme.cover;
+                        clip: true;
+                        Text {
+                            text: "♪";
+                            color: Theme.muted;
+                            font-size: 40px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.avatar;
+                            image-fit: cover;
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.name;
+                    color: Theme.text;
+                    font-size: 24px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.listeners != "": Text {
+                    text: root.listeners;
+                    color: Theme.sub;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 44px;
+                    border-radius: 22px;
+                    background: artist-play-all-ta.pressed ? Theme.accent-pressed : Theme.accent;
+                    Text {
+                        text: "Слушать";
+                        color: Theme.on-accent;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    artist-play-all-ta := TouchArea {
+                        clicked => { root.play-all(); }
+                    }
+                }
+
+                if root.tracks.length > 0: Text {
+                    text: "Популярные треки";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+                for row[i] in root.tracks: TrackRow {
+                    item: row;
+                    clicked => { root.play-track(i); }
+                }
+
+                if root.albums.length > 0: Text {
+                    text: "Альбомы";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+                for row[i] in root.albums: TrackRow {
+                    item: row;
+                    clicked => { root.open-album(i); }
+                }
+
+                if root.similar.length > 0: Text {
+                    text: "Похожие исполнители";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+                for row[i] in root.similar: TrackRow {
+                    item: row;
+                    clicked => { root.open-similar(i); }
+                }
+            }
+        }
+    }
+}
+
 export component App inherits Window {
     in-out property <int> tab: 0;
     in-out property <bool> logged-in: false;
@@ -2045,6 +2287,16 @@ export component App inherits Window {
     in-out property <[string]> eq-presets;
     in-out property <[float]> eq-gains;
     in-out property <bool> eq-open: false;
+    // Страница исполнителя: отдельный полноэкранный слой.
+    in-out property <bool> artist-open: false;
+    in-out property <bool> artist-loading: false;
+    in-out property <string> artist-error: "";
+    in-out property <string> artist-name: "";
+    in-out property <string> artist-listeners: "";
+    in-out property <image> artist-avatar;
+    in-out property <[Row]> artist-tracks;
+    in-out property <[Row]> artist-albums;
+    in-out property <[Row]> artist-similar;
 
     title: "Яндекс Музыка RS";
     background: Theme.bg;
@@ -2072,6 +2324,12 @@ export component App inherits Window {
     callback eq-band(int, float);
     callback eq-open-panel();
     callback eq-close-panel();
+    callback artist-back();
+    callback artist-play-all();
+    callback artist-play-track(int);
+    callback artist-open-album(int);
+    callback artist-open-similar(int);
+    callback artist-retry();
 
     Rectangle {
         width: parent.width;
@@ -2139,6 +2397,7 @@ export component App inherits Window {
                         Now.lyrics-open = false;
                         Now.timer-open = false;
                         Now.queue-open = false;
+                        root.artist-open = false;
                         root.player-open = false;
                         root.logout();
                     }
@@ -2216,6 +2475,27 @@ export component App inherits Window {
             eq-preset-pick(index) => { root.eq-preset-pick(index); }
             eq-band(index, value) => { root.eq-band(index, value); }
             close => { root.eq-close-panel(); }
+        }
+
+        // Страница исполнителя — самый верхний слой: перекрывает контент,
+        // мини-плеер, полноэкранный плеер и эквалайзер.
+        if root.logged-in && root.artist-open: ArtistPage {
+            width: parent.width;
+            height: parent.height;
+            loading: root.artist-loading;
+            error: root.artist-error;
+            name: root.artist-name;
+            listeners: root.artist-listeners;
+            avatar: root.artist-avatar;
+            tracks: root.artist-tracks;
+            albums: root.artist-albums;
+            similar: root.artist-similar;
+            back => { root.artist-back(); }
+            play-all => { root.artist-play-all(); }
+            play-track(index) => { root.artist-play-track(index); }
+            open-album(index) => { root.artist-open-album(index); }
+            open-similar(index) => { root.artist-open-similar(index); }
+            retry => { root.artist-retry(); }
         }
     }
 }

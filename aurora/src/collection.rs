@@ -1,11 +1,11 @@
-//! Коллекция: плейлисты, «Мне нравится» и альбомы.
+//! Коллекция: плейлисты, «Мне нравится», альбомы и любимые исполнители.
 //!
 //! Как и поиск, запросы уходят в фоновый поток, обложки идут через общий кэш
 //! `Images`, а поздние ответы отбрасываются по номеру запроса. Индекс строки в
 //! UI совпадает с индексом элемента в сохранённом списке: по нему открывается
-//! плейлист или альбом и запускается трек.
+//! плейлист, альбом или исполнитель и запускается трек.
 
-use crate::api::{self, Api, Card, Track};
+use crate::api::{self, Api, Artist, Card, Track};
 use crate::config::log;
 use crate::images::Images;
 use crate::player::{After, Cmd, ListKind, Player, Source, Status};
@@ -68,7 +68,7 @@ struct St {
     player: Player,
     /// Номер последнего запроса: ответы старых запросов не показываются.
     seq: u64,
-    /// 0 — «Плейлисты», 1 — «Мне нравится», 2 — «Альбомы».
+    /// 0 — «Плейлисты», 1 — «Мне нравится», 2 — «Альбомы», 3 — «Артисты».
     segment: i32,
     /// Запрос уже в работе: таймер не должен запускать второй.
     busy: bool,
@@ -78,6 +78,8 @@ struct St {
     playlists: Option<Vec<(String, Card)>>,
     liked: Option<Vec<Track>>,
     albums: Option<Vec<(String, Card)>>,
+    /// Любимые исполнители: строка открывает страницу артиста.
+    artists: Option<Vec<Artist>>,
     detail: Option<Detail>,
     /// Идентификаторы показанных строк: сторож поздних обложек.
     view_ids: Vec<String>,
@@ -110,6 +112,7 @@ pub fn start(ui: &App, api: Arc<Api>, images: Images, player: Player) {
             playlists: None,
             liked: None,
             albums: None,
+            artists: None,
             detail: None,
             view_ids: Vec::new(),
         });
@@ -143,11 +146,12 @@ pub fn ensure_loaded() {
             st.playlists.is_some(),
             st.liked.is_some(),
             st.albums.is_some(),
+            st.artists.is_some(),
             st.detail.as_ref().map(|d| (d.source.clone(), d.tracks.is_some())),
             st.player.state().uid.trim().to_string(),
         ))
     });
-    let Some((weak, api, seq, segment, busy, failed, has_playlists, has_liked, has_albums, detail, uid)) = snap else {
+    let Some((weak, api, seq, segment, busy, failed, has_playlists, has_liked, has_albums, has_artists, detail, uid)) = snap else {
         return;
     };
     if busy || failed {
@@ -178,6 +182,23 @@ pub fn ensure_loaded() {
         return;
     }
 
+    // Исполнители, как и лайки, ждут uid: `/users//...` недопустим.
+    if segment == 3 {
+        if has_artists {
+            return;
+        }
+        if uid.is_empty() {
+            ui.set_collection_loading(false);
+            ui.set_collection_waiting(true);
+            return;
+        }
+        ui.set_collection_loading(true);
+        ui.set_collection_error("".into());
+        ui.set_collection_waiting(false);
+        fetch_artists(seq, api, uid);
+        return;
+    }
+
     if has_liked {
         return;
     }
@@ -195,7 +216,7 @@ pub fn ensure_loaded() {
 
 /// Переключить сегмент. Кэш показывается сразу, без нового запроса.
 pub fn segment(index: i32) {
-    let index = index.clamp(0, 2);
+    let index = index.clamp(0, 3);
     let mut ctx = None;
     ST.with(|s| {
         let mut slot = s.borrow_mut();
@@ -212,7 +233,8 @@ pub fn segment(index: i32) {
         let cached = match index {
             0 => st.playlists.clone().map(Cached::Cards),
             1 => st.liked.clone().map(Cached::Tracks),
-            _ => st.albums.clone().map(Cached::Cards),
+            2 => st.albums.clone().map(Cached::Cards),
+            _ => st.artists.clone().map(Cached::Artists),
         };
         ctx = Some((st.ui.clone(), st.images.clone(), st.seq, index, cached));
     });
@@ -228,6 +250,7 @@ pub fn segment(index: i32) {
     match cached {
         Some(Cached::Cards(items)) => show_cards(&ui, &images, seq, &items),
         Some(Cached::Tracks(tracks)) => show_tracks(&ui, &images, seq, false, "", &tracks),
+        Some(Cached::Artists(artists)) => show_artists(&ui, &images, seq, &artists),
         None => {
             ui.set_collection_rows(ModelRc::default());
             ui.set_collection_loading(true);
@@ -239,10 +262,26 @@ pub fn segment(index: i32) {
 enum Cached {
     Cards(Vec<(String, Card)>),
     Tracks(Vec<Track>),
+    Artists(Vec<Artist>),
 }
 
-/// Открыть плейлист или альбом по индексу строки текущего сегмента.
+/// Открыть плейлист, альбом или исполнителя по индексу строки текущего сегмента.
 pub fn open(index: i32) {
+    // Исполнитель открывается отдельной полноэкранной страницей, а не деталью
+    // коллекции: `collection::open` в этом случае только передаёт управление.
+    let artist = ST.with(|s| {
+        let slot = s.borrow();
+        let st = slot.as_ref()?;
+        if st.segment != 3 || st.detail.is_some() {
+            return None;
+        }
+        st.artists.as_ref()?.get(index.max(0) as usize).map(|a| a.id.clone())
+    });
+    if let Some(id) = artist {
+        crate::artist::open(&id);
+        return;
+    }
+
     let snap = ST.with(|s| {
         let slot = s.borrow();
         let st = slot.as_ref()?;
@@ -286,6 +325,38 @@ pub fn open(index: i32) {
 
     ui.set_collection_detail(true);
     ui.set_collection_title(card.title.clone().into());
+    ui.set_collection_rows(ModelRc::default());
+    ui.set_collection_loading(true);
+    ui.set_collection_error("".into());
+    ui.set_collection_waiting(false);
+    ensure_loaded();
+}
+
+/// Открыть альбом со страницы исполнителя. Карточки в текущем списке нет,
+/// поэтому деталь создаётся напрямую; треки подтянет обычный `ensure_loaded`.
+pub fn open_album(id: &str, title: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let seq = next_seq();
+    let weak = ST.with(|s| {
+        let mut slot = s.borrow_mut();
+        let st = slot.as_mut()?;
+        st.seq = seq;
+        st.busy = false;
+        st.error.clear();
+        st.view_ids.clear();
+        st.detail = Some(Detail {
+            source: DetailSource::Album { id: id.to_string() },
+            title: title.to_string(),
+            tracks: None,
+        });
+        Some(st.ui.clone())
+    });
+    let Some(ui) = weak.and_then(|w| w.upgrade()) else { return };
+
+    ui.set_collection_detail(true);
+    ui.set_collection_title(title.into());
     ui.set_collection_rows(ModelRc::default());
     ui.set_collection_loading(true);
     ui.set_collection_error("".into());
@@ -344,7 +415,8 @@ pub fn back() {
         let cached = match st.segment {
             0 => st.playlists.clone().map(Cached::Cards),
             1 => st.liked.clone().map(Cached::Tracks),
-            _ => st.albums.clone().map(Cached::Cards),
+            2 => st.albums.clone().map(Cached::Cards),
+            _ => st.artists.clone().map(Cached::Artists),
         };
         Some((st.ui.clone(), st.images.clone(), st.seq, st.segment, cached))
     });
@@ -358,6 +430,7 @@ pub fn back() {
     match cached {
         Some(Cached::Cards(items)) => show_cards(&ui, &images, seq, &items),
         Some(Cached::Tracks(tracks)) => show_tracks(&ui, &images, seq, segment == 1, "", &tracks),
+        Some(Cached::Artists(artists)) => show_artists(&ui, &images, seq, &artists),
         None => {
             ui.set_collection_rows(ModelRc::default());
             ui.set_collection_loading(true);
@@ -380,6 +453,8 @@ pub fn retry() {
             st.liked = None;
         } else if st.segment == 2 {
             st.albums = None;
+        } else if st.segment == 3 {
+            st.artists = None;
         } else {
             st.playlists = None;
         }
@@ -406,6 +481,7 @@ pub fn clear() {
         st.playlists = None;
         st.liked = None;
         st.albums = None;
+        st.artists = None;
         st.detail = None;
         st.view_ids.clear();
         Some(st.ui.clone())
@@ -501,6 +577,19 @@ fn fetch_likes(seq: u64, api: Arc<Api>, uid: String) {
     }
 }
 
+fn fetch_artists(seq: u64, api: Arc<Api>, uid: String) {
+    if !mark_busy(seq) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("collection-artists".into()).spawn(move || {
+        let res = api.liked_artists(&uid);
+        let _ = slint::invoke_from_event_loop(move || apply_artists(seq, res));
+    });
+    if let Err(e) = spawned {
+        finish_error(seq, format!("Не удалось запустить загрузку: {e}"));
+    }
+}
+
 fn fetch_detail(seq: u64, api: Arc<Api>, source: DetailSource) {
     if !mark_busy(seq) {
         return;
@@ -582,6 +671,35 @@ fn apply_likes(seq: u64, res: Result<Vec<Track>, String>) {
     }
 }
 
+fn apply_artists(seq: u64, res: Result<Vec<Artist>, String>) {
+    let out = ST.with(|s| {
+        let mut slot = s.borrow_mut();
+        let st = slot.as_mut()?;
+        if st.seq != seq {
+            return None;
+        }
+        st.busy = false;
+        let done = match res {
+            Ok(artists) => {
+                st.artists = Some(artists.clone());
+                Ok(artists)
+            }
+            Err(e) => {
+                let message = format!("Не удалось загрузить исполнителей: {e}");
+                st.error = message.clone();
+                Err(message)
+            }
+        };
+        Some((st.ui.clone(), st.images.clone(), done))
+    });
+    let Some((weak, images, done)) = out else { return };
+    let Some(ui) = weak.upgrade() else { return };
+    match done {
+        Ok(artists) => show_artists(&ui, &images, seq, &artists),
+        Err(message) => show_error(&ui, message),
+    }
+}
+
 fn apply_detail(seq: u64, noun: &'static str, res: Result<(String, Vec<Track>), String>) {
     let out = ST.with(|s| {
         let mut slot = s.borrow_mut();
@@ -659,7 +777,7 @@ fn show_cards(ui: &App, images: &Images, seq: u64, items: &[(String, Card)]) {
             } else {
                 tab.clone()
             };
-            Row { title: card.title.clone().into(), subtitle: subtitle.into(), cover: Image::default(), explicit: false }
+            Row { title: card.title.clone().into(), subtitle: subtitle.into(), cover: Image::default(), explicit: false, round: false }
         })
         .collect();
     let model = Rc::new(VecModel::from(rows));
@@ -684,11 +802,38 @@ fn show_tracks(ui: &App, images: &Images, seq: u64, detail: bool, title: &str, t
             subtitle: track.artists.clone().into(),
             cover: Image::default(),
             explicit: track.explicit,
+            round: false,
         })
         .collect();
     let model = Rc::new(VecModel::from(rows));
     ui.set_collection_detail(detail);
     ui.set_collection_title(if detail { title.into() } else { "".into() });
+    ui.set_collection_loading(false);
+    ui.set_collection_error("".into());
+    ui.set_collection_waiting(false);
+    ui.set_collection_rows(ModelRc::from(model.clone()));
+    remember_view(seq, ids.clone());
+    load_covers(images, seq, ids, urls, px, model);
+}
+
+/// Строки исполнителей: круглая обложка, подпись «Исполнитель».
+fn show_artists(ui: &App, images: &Images, seq: u64, items: &[Artist]) {
+    let px = cover_px(ui);
+    let ids: Vec<String> = items.iter().map(|a| a.id.clone()).collect();
+    let urls: Vec<Option<String>> = items.iter().map(|a| a.cover.as_deref().map(|c| api::pic(c, px))).collect();
+    let rows: Vec<Row> = items
+        .iter()
+        .map(|a| Row {
+            title: a.name.clone().into(),
+            subtitle: "Исполнитель".into(),
+            cover: Image::default(),
+            explicit: false,
+            round: true,
+        })
+        .collect();
+    let model = Rc::new(VecModel::from(rows));
+    ui.set_collection_detail(false);
+    ui.set_collection_title("".into());
     ui.set_collection_loading(false);
     ui.set_collection_error("".into());
     ui.set_collection_waiting(false);

@@ -122,6 +122,7 @@ pub fn submit(text: String) {
                     subtitle: t.artists.clone().into(),
                     cover: Image::default(),
                     explicit: t.explicit,
+                    round: false,
                 })
                 .collect();
             let model = Rc::new(VecModel::from(rows));

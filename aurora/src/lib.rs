@@ -66,6 +66,7 @@ mod tags;
 #[allow(dead_code)]
 mod ynison;
 
+mod artist;
 mod collection;
 mod home;
 mod intents;
@@ -145,6 +146,7 @@ fn sync_queue(ui: &App, s: &player::Shared) {
             subtitle: track.artists.clone().into(),
             cover: Image::default(),
             explicit: track.explicit,
+            round: false,
         })
         .collect();
     let model = Rc::new(VecModel::from(rows));
@@ -379,6 +381,7 @@ fn start_login(ui: &App, player: Player) {
                                 lyrics::start(&ui, api.clone());
                                 search::start(&ui, api.clone(), images.clone());
                                 home::start(&ui, api.clone(), images.clone(), home_player);
+                                artist::start(&ui, api.clone(), images.clone(), collection_player.clone());
                                 collection::start(&ui, api, images, collection_player);
                                 home::ensure_loaded();
                                 ui.set_logged_in(true);
@@ -432,6 +435,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     log("aurora: media запущен");
     // Таймер сна: остаток считается в общем тике 300 мс.
     let sleep_timer = Rc::new(RefCell::new(sleep::SleepTimer::default()));
+    // Режим «по времени» переживает перезапуск; истёкший файл удаляется.
+    sleep::load(&sleep_timer);
 
     // Сохранённый токен — сразу в аккаунт; иначе показываем код устройства.
     let cfg = config::Config::load();
@@ -459,6 +464,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         lyrics::start(&ui, api.clone());
         search::start(&ui, api.clone(), images.clone());
         home::start(&ui, api.clone(), images.clone(), player.clone());
+        artist::start(&ui, api.clone(), images.clone(), player.clone());
         collection::start(&ui, api, images, player.clone());
         home::ensure_loaded();
         ui.set_logged_in(true);
@@ -497,6 +503,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let s = player.state();
             if s.duration > 0.0 {
                 player.seek(value.clamp(0.0, 1.0) * s.duration);
+            }
+        });
+    }
+
+    {
+        // Тап по строке синхронного текста: переход на её время.
+        let player = player.clone();
+        ui.global::<Now>().on_seek_lyric(move |index| {
+            if let Some(t) = lyrics::time_at(index) {
+                log(format!("текст: переход на {t:.1} с"));
+                player.seek(t);
             }
         });
     }
@@ -573,6 +590,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 }
             };
             *sleep_timer.borrow_mut() = timer;
+            // Сохраняем только режим «по времени»; «после трека» после
+            // перезапуска не восстановить, поэтому `save` удалит файл.
+            sleep::save(&sleep_timer);
             log(format!("таймер сна: {} мин, после трека={end_of_track}", minutes.max(1)));
         });
     }
@@ -582,6 +602,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let sleep_timer = sleep_timer.clone();
         ui.global::<Now>().on_stop_timer(move || {
             *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
+            sleep::remove();
             // Не ждём тика 300 мс: панель и кнопка гаснут сразу.
             if let Some(ui) = weak.upgrade() {
                 let now = ui.global::<Now>();
@@ -719,6 +740,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_collection_play(collection::play);
     ui.on_collection_back(collection::back);
     ui.on_collection_retry(collection::retry);
+    ui.on_artist_back(artist::back);
+    ui.on_artist_play_all(artist::play_all);
+    ui.on_artist_play_track(artist::play_track);
+    ui.on_artist_open_album(artist::open_album);
+    ui.on_artist_open_similar(artist::open_similar);
+    ui.on_artist_retry(artist::retry);
     ui.on_home_activate(home::activate);
     ui.on_home_retry(home::retry);
 
@@ -859,10 +886,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.global::<Now>().set_wave_starting(false);
             search::clear();
             collection::clear();
+            artist::clear();
             home::clear();
             lyrics::clear();
             // Таймер сна пережил бы выход и выключил чужую сессию.
             *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
+            sleep::remove();
             {
                 let now = ui.global::<Now>();
                 now.set_timer_on(false);

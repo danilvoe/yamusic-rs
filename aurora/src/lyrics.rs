@@ -39,6 +39,18 @@ pub fn start(ui: &App, api: Arc<Api>) {
     });
 }
 
+/// Время строки синхронного текста: тап по строке переходит на него.
+pub fn time_at(index: i32) -> Option<f32> {
+    if index < 0 {
+        return None;
+    }
+    STATE.with(|st| st.borrow().lines.get(index as usize).map(|l| l.from))
+}
+
+fn empty_times() -> ModelRc<f32> {
+    ModelRc::new(VecModel::from(Vec::<f32>::new()))
+}
+
 /// Выход из аккаунта: текста больше нет, панель закрывается.
 pub fn clear() {
     let ui = STATE.with(|st| {
@@ -55,6 +67,9 @@ pub fn clear() {
         now.set_has_lyrics(false);
         now.set_lyrics_loading(false);
         now.set_lyrics_synced(false);
+        now.set_lyric_times(empty_times());
+        now.set_lyrics_writers("".into());
+        now.set_lyrics_source("".into());
     }
 }
 
@@ -78,6 +93,10 @@ pub fn sync(ui: &App, s: &player::Shared) {
         now.set_lyrics_synced(false);
         now.set_has_lyrics(has_lyrics);
         now.set_lyrics_rows(ModelRc::new(VecModel::from(Vec::<slint::SharedString>::new())));
+        // Времена и подписи прошлого трека к новому не относятся.
+        now.set_lyric_times(empty_times());
+        now.set_lyrics_writers("".into());
+        now.set_lyrics_source("".into());
 
         if !has_lyrics {
             // Текст не заявлен: панель остаётся открытой и показывает сообщение.
@@ -145,6 +164,8 @@ fn deliver(weak: slint::Weak<App>, id: String, res: crate::api::Res<crate::api::
                     .map(|x| x.as_str().into())
                     .collect()
             };
+            let times: Vec<f32> = if synced { l.synced.iter().map(|x| x.from).collect() } else { Vec::new() };
+            let (writers, source) = (l.writers.clone(), l.source.clone());
             STATE.with(|st| {
                 let mut st = st.borrow_mut();
                 if st.id != id {
@@ -155,6 +176,9 @@ fn deliver(weak: slint::Weak<App>, id: String, res: crate::api::Res<crate::api::
             now.set_lyrics_synced(synced);
             now.set_has_lyrics(!lines.is_empty());
             now.set_lyrics_rows(ModelRc::new(VecModel::from(lines)));
+            now.set_lyric_times(ModelRc::new(VecModel::from(times)));
+            now.set_lyrics_writers(writers.into());
+            now.set_lyrics_source(source.into());
             now.set_lyric(-1);
             now.set_lyrics_loading(false);
         }
@@ -164,6 +188,9 @@ fn deliver(weak: slint::Weak<App>, id: String, res: crate::api::Res<crate::api::
             now.set_lyrics_synced(false);
             now.set_has_lyrics(false);
             now.set_lyrics_rows(ModelRc::new(VecModel::from(Vec::<slint::SharedString>::new())));
+            now.set_lyric_times(empty_times());
+            now.set_lyrics_writers("".into());
+            now.set_lyrics_source("".into());
             now.set_lyric(-1);
             now.set_lyrics_loading(false);
         }
