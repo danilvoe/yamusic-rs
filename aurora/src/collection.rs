@@ -130,6 +130,23 @@ fn reset_ui(ui: &App) {
     ui.set_collection_title("".into());
 }
 
+/// Токен продлён: следующие запросы пойдут с новым ключом.
+pub fn set_api(api: Arc<Api>) {
+    ST.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.api = api;
+        }
+    });
+}
+
+/// Продление прошло: повторить экран, упавший из-за просроченного токена.
+pub fn retry_failed() {
+    let failed = ST.with(|s| s.borrow().as_ref().is_some_and(|st| !st.error.is_empty()));
+    if failed {
+        retry();
+    }
+}
+
 /// Загрузить выбранную вкладку, если данных ещё нет. Вызывается при открытии
 /// вкладки и из общего таймера: так ожидание uid само заканчивается загрузкой.
 pub fn ensure_loaded() {
@@ -757,6 +774,7 @@ fn finish_error(seq: u64, message: String) {
 
 fn show_error(ui: &App, message: String) {
     log(format!("коллекция: {message}"));
+    crate::session::note_error(&message);
     ui.set_collection_rows(ModelRc::default());
     ui.set_collection_loading(false);
     ui.set_collection_waiting(false);

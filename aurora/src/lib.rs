@@ -75,6 +75,7 @@ mod lyrics;
 mod media;
 mod output;
 mod search;
+mod session;
 mod sleep;
 #[allow(dead_code)]
 mod secret;
@@ -323,10 +324,53 @@ fn set_login_screen(weak: &slint::Weak<App>, gen: u64, code: String, hint: Strin
     });
 }
 
+/// Выход в экран входа: убрать данные аккаунта и токен. `notice` объясняет,
+/// почему вход понадобился снова (например, истёк срок).
+fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::SleepTimer>>, notice: &str) {
+    // Старый поток опроса не должен вернуть аккаунт после выхода.
+    LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
+    session::invalidate();
+    ui.global::<Now>().set_wave_starting(false);
+    search::clear();
+    collection::clear();
+    artist::clear();
+    home::clear();
+    lyrics::clear();
+    // Таймер сна пережил бы выход и выключил чужую сессию.
+    *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
+    sleep::remove();
+    {
+        let now = ui.global::<Now>();
+        now.set_timer_on(false);
+        now.set_timer_left("".into());
+        now.set_timer_open(false);
+        now.set_queue_open(false);
+    }
+    player.send(Cmd::Logout);
+    let mut cfg = config::Config::load();
+    cfg.forget_token();
+    cfg.forget_refresh();
+    cfg.token_expires = None;
+    cfg.save();
+    log("выход: токен удалён");
+    start_login(ui, player.clone(), notice);
+}
+
+/// Сессия кончилась сама: вернуться на экран входа с объяснением.
+pub(crate) fn expire_session(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::SleepTimer>>, notice: &str) {
+    log(format!("вход: сессия истекла ({notice})"));
+    leave_account(ui, player, sleep_timer, notice);
+}
+
 /// Вход по коду устройства: приложение показывает код, пользователь вводит его
 /// на ya.ru/device, поток ждёт подтверждения и сохраняет токен.
-fn start_login(ui: &App, player: Player) {
+///
+/// `notice` — почему пришлось войти заново (истёк срок); он показывается вместе
+/// с кодом, чтобы экран входа не появился без объяснения.
+fn start_login(ui: &App, player: Player, notice: &str) {
     let gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    session::invalidate();
+    let notice = notice.trim().to_string();
     ui.set_logged_in(false);
     ui.global::<Now>().set_wave_starting(false);
     ui.set_login_code("".into());
@@ -347,7 +391,11 @@ fn start_login(ui: &App, player: Player) {
             log(format!("вход: код устройства {}", dc.user_code));
             set(
                 dc.user_code.clone(),
-                "Откройте ya.ru/device и введите этот код. Можно на этом же телефоне.".into(),
+                if notice.is_empty() {
+                    "Откройте ya.ru/device и введите этот код. Можно на этом же телефоне.".into()
+                } else {
+                    format!("{notice} Откройте ya.ru/device и введите этот код. Можно на этом же телефоне.")
+                },
             );
             let deadline = std::time::Instant::now() + Duration::from_secs(dc.expires_in);
             while std::time::Instant::now() < deadline {
@@ -385,6 +433,8 @@ fn start_login(ui: &App, player: Player) {
                                 collection::start(&ui, api, images, collection_player);
                                 home::ensure_loaded();
                                 ui.set_logged_in(true);
+                                session::ready();
+                                session::refresh_if_needed();
                             }
                         });
                         return;
@@ -437,6 +487,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let sleep_timer = Rc::new(RefCell::new(sleep::SleepTimer::default()));
     // Режим «по времени» переживает перезапуск; истёкший файл удаляется.
     sleep::load(&sleep_timer);
+    // Продление входа: окно и плеер нужны, чтобы после продления обновить все
+    // страницы и вернуть пользователя на экран входа, если сессия кончилась.
+    session::start(&ui, player.clone(), sleep_timer.clone());
 
     // Сохранённый токен — сразу в аккаунт; иначе показываем код устройства.
     let cfg = config::Config::load();
@@ -469,8 +522,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
         home::ensure_loaded();
         ui.set_logged_in(true);
         player.send(Cmd::Login(token));
+        session::ready();
+        // Токен мог истечь, пока приложение было закрыто: продлеваем заранее.
+        session::refresh_if_needed();
     } else {
-        start_login(&ui, player.clone());
+        start_login(&ui, player.clone(), "");
     }
 
     {
@@ -664,6 +720,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ticks += 1;
             sync_now(&ui, &player);
             sleep::tick(&ui, &player, &sleep_timer);
+            session::tick(&player);
+            // Раз в час проверяем срок токена: приложение может работать сутками.
+            if ticks > 0 && ticks % 12_000 == 0 {
+                session::refresh_if_needed();
+            }
             // Коллекция открыта раньше, чем плеер получил uid: повторяем
             // загрузку из общего таймера, пока аккаунт не подключится.
             if ui.get_tab() == 1 {
@@ -870,7 +931,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let player = player.clone();
         ui.on_retry_login(move || {
             if let Some(ui) = weak.upgrade() {
-                start_login(&ui, player.clone());
+                start_login(&ui, player.clone(), "");
             }
         });
     }
@@ -881,38 +942,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let sleep_timer = sleep_timer.clone();
         ui.on_logout(move || {
             let Some(ui) = weak.upgrade() else { return };
-            // Старый поток опроса не должен вернуть аккаунт после выхода.
-            LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
-            ui.global::<Now>().set_wave_starting(false);
-            search::clear();
-            collection::clear();
-            artist::clear();
-            home::clear();
-            lyrics::clear();
-            // Таймер сна пережил бы выход и выключил чужую сессию.
-            *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
-            sleep::remove();
-            {
-                let now = ui.global::<Now>();
-                now.set_timer_on(false);
-                now.set_timer_left("".into());
-                now.set_timer_open(false);
-                now.set_queue_open(false);
-            }
-            player.send(Cmd::Logout);
-            let mut cfg = config::Config::load();
+            // Токен ещё действует: отзываем его на сервере, а затем убираем локально.
+            let cfg = config::Config::load();
             if let Some(token) = cfg.token.clone() {
                 std::thread::spawn(move || match auth::revoke(&token) {
                     Ok(()) => log("выход: токен отозван"),
                     Err(e) => log(format!("выход: токен не отозван: {e}")),
                 });
             }
-            cfg.forget_token();
-            cfg.forget_refresh();
-            cfg.token_expires = None;
-            cfg.save();
-            log("выход: токен удалён");
-            start_login(&ui, player.clone());
+            leave_account(&ui, &player, &sleep_timer, "");
         });
     }
 

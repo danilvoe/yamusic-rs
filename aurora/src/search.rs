@@ -52,6 +52,28 @@ fn reset(ui: &App) {
     ui.set_search_done(false);
 }
 
+/// Токен продлён: следующие запросы пойдут с новым ключом.
+pub fn set_api(api: Arc<Api>) {
+    ST.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.api = api;
+        }
+    });
+}
+
+/// Продление прошло: повторить запрос, упавший из-за просроченного токена.
+pub fn retry_failed() {
+    let weak = ST.with(|s| s.borrow().as_ref().map(|st| st.ui.clone()));
+    let Some(ui) = weak.and_then(|w| w.upgrade()) else { return };
+    if ui.get_search_error().is_empty() {
+        return;
+    }
+    let query = ui.get_search_query().to_string();
+    if !query.trim().is_empty() {
+        submit(query);
+    }
+}
+
 /// Выполнить поиск. Пустой запрос просто сбрасывает результаты.
 pub fn submit(text: String) {
     let text = text.trim().to_string();
@@ -103,6 +125,7 @@ pub fn submit(text: String) {
                 Err(e) => {
                     let message = format!("Поиск не удался: {e}");
                     log(format!("поиск: {message}"));
+                    crate::session::note_error(&message);
                     ui.set_search_error(message.into());
                     return;
                 }

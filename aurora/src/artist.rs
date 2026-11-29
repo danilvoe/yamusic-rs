@@ -92,6 +92,29 @@ fn reset_ui(ui: &App) {
     ui.set_artist_similar(ModelRc::default());
 }
 
+/// Токен продлён: следующие запросы пойдут с новым ключом.
+pub fn set_api(api: Arc<Api>) {
+    ST.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.api = api;
+        }
+    });
+}
+
+/// Продление прошло: повторить страницу, упавшую из-за просроченного токена.
+pub fn retry_failed() {
+    let opened = ST.with(|s| s.borrow().as_ref().is_some_and(|st| !st.id.is_empty()));
+    let failed = ST.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|st| st.ui.upgrade())
+            .is_some_and(|ui| !ui.get_artist_error().is_empty())
+    });
+    if opened && failed {
+        retry();
+    }
+}
+
 /// Открыть исполнителя. Стек растёт при переходе по похожим.
 pub fn open(id: &str) {
     let id = id.trim().trim_start_matches("artist:");
@@ -392,6 +415,7 @@ fn finish_error(seq: u64, id: &str, message: String) {
     }
     let Some(ui) = ST.with(|s| s.borrow().as_ref().and_then(|st| st.ui.upgrade())) else { return };
     log(format!("исполнитель: {message}"));
+    crate::session::note_error(&message);
     ui.set_artist_open(true);
     ui.set_artist_loading(false);
     ui.set_artist_error(message.into());

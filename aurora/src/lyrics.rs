@@ -21,6 +21,8 @@ struct State {
     lines: Vec<SyncLine>,
     /// Запрос уже отправлен: не повторять его на каждом тике.
     requested: bool,
+    /// Загрузка не удалась: после продления токена её стоит повторить.
+    failed: bool,
 }
 
 thread_local! {
@@ -36,6 +38,25 @@ pub fn start(ui: &App, api: Arc<Api>) {
         st.id.clear();
         st.lines.clear();
         st.requested = false;
+        st.failed = false;
+    });
+}
+
+/// Токен продлён: следующий запрос текста пойдёт с новым ключом.
+pub fn set_api(api: Arc<Api>) {
+    STATE.with(|st| st.borrow_mut().api = Some(api));
+}
+
+/// Продление прошло: повторить текст, который не загрузился из-за токена.
+pub fn retry_failed() {
+    STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        if st.failed {
+            st.failed = false;
+            st.requested = false;
+            // Пустой id заставит общий тик загрузить текст заново.
+            st.id.clear();
+        }
     });
 }
 
@@ -172,6 +193,7 @@ fn deliver(weak: slint::Weak<App>, id: String, res: crate::api::Res<crate::api::
                     return;
                 }
                 st.lines = if synced { l.synced } else { Vec::new() };
+                st.failed = false;
             });
             now.set_lyrics_synced(synced);
             now.set_has_lyrics(!lines.is_empty());
@@ -184,6 +206,13 @@ fn deliver(weak: slint::Weak<App>, id: String, res: crate::api::Res<crate::api::
         }
         Err(e) => {
             log(format!("текст песни: {e}"));
+            crate::session::note_error(&e);
+            STATE.with(|st| {
+                let mut st = st.borrow_mut();
+                if st.id == id {
+                    st.failed = true;
+                }
+            });
             // Панель остаётся открытой: UI покажет «Текст песни не найден».
             now.set_lyrics_synced(false);
             now.set_has_lyrics(false);
