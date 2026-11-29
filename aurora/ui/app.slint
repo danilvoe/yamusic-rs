@@ -7,6 +7,26 @@ export global Chrome {
     in-out property <length> top-inset: 0px;
 }
 
+/// Палитра приложения. `dark` переключает Rust по настройке темы; светлые
+/// цвета подобраны так, чтобы читались текст, подписи и разделители.
+export global Theme {
+    in-out property <bool> dark: true;
+    out property <color> bg: dark ? #0d0d10 : #f2f2f5;
+    out property <color> card: dark ? #17171c : #ffffff;
+    out property <color> card2: dark ? #232329 : #e4e4ea;
+    out property <color> mini: dark ? #16161b : #ffffff;
+    out property <color> nav: dark ? #101014 : #ffffff;
+    out property <color> line: dark ? #232329 : #d8d8de;
+    out property <color> text: dark ? #f5f5f7 : #111114;
+    out property <color> sub: dark ? #8e8e96 : #66666e;
+    out property <color> muted: dark ? #5f5f66 : #8a8a93;
+    out property <color> cover: dark ? #25252c : #dcdce2;
+    out property <color> pressed: dark ? #2e2e36 : #d0d0d8;
+    out property <color> accent: #ffcc00;
+    out property <color> accent-pressed: #e6b800;
+    out property <color> on-accent: #111111;
+}
+
 /// Строка результата поиска; индекс строки совпадает с индексом трека.
 export struct Row {
     title: string,
@@ -75,20 +95,20 @@ component Card inherits Rectangle {
     callback clicked();
     height: 92px;
     border-radius: 18px;
-    background: card-ta.pressed ? #202027 : #17171c;
+    background: card-ta.pressed ? Theme.card2 : Theme.card;
 
     VerticalLayout {
         padding: 16px;
         spacing: 6px;
         Text {
             text: root.heading;
-            color: #f5f5f7;
+            color: Theme.text;
             font-size: 17px;
             font-weight: 600;
         }
         Text {
             text: root.text;
-            color: #8e8e96;
+            color: Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
         }
@@ -105,7 +125,7 @@ component HomeFeedRow inherits Rectangle {
     callback activate();
 
     height: 64px;
-    background: row-ta.pressed && !root.item.heading ? #1c1c22 : transparent;
+    background: row-ta.pressed && !root.item.heading ? Theme.pressed : transparent;
 
     if root.item.heading: Text {
         x: 0;
@@ -113,7 +133,7 @@ component HomeFeedRow inherits Rectangle {
         width: parent.width;
         height: 26px;
         text: root.item.title;
-        color: #f5f5f7;
+        color: Theme.text;
         font-size: 18px;
         font-weight: 700;
         vertical-alignment: center;
@@ -125,11 +145,11 @@ component HomeFeedRow inherits Rectangle {
         width: 48px;
         height: 48px;
         border-radius: 8px;
-        background: #25252c;
+        background: Theme.cover;
         clip: true;
         Text {
             text: "♪";
-            color: #5a5a64;
+            color: Theme.muted;
             font-size: 22px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -147,7 +167,7 @@ component HomeFeedRow inherits Rectangle {
         width: max(0px, root.width - 94px);
         height: 24px;
         text: root.item.title;
-        color: #f5f5f7;
+        color: Theme.text;
         font-size: 15px;
         font-weight: 600;
         vertical-alignment: center;
@@ -159,7 +179,7 @@ component HomeFeedRow inherits Rectangle {
         width: max(0px, root.width - 94px);
         height: 22px;
         text: root.item.subtitle;
-        color: #8e8e96;
+        color: Theme.sub;
         font-size: 12px;
         vertical-alignment: center;
         overflow: elide;
@@ -170,10 +190,10 @@ component HomeFeedRow inherits Rectangle {
         width: 26px;
         height: 18px;
         border-radius: 4px;
-        background: #2e2e36;
+        background: Theme.card2;
         Text {
             text: "18+";
-            color: #b9b9c2;
+            color: Theme.sub;
             font-size: 10px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -204,7 +224,7 @@ component HomePage inherits Rectangle {
 
         Text {
             text: "Добрый день";
-            color: #f5f5f7;
+            color: Theme.text;
             font-size: 28px;
             font-weight: 700;
         }
@@ -216,7 +236,7 @@ component HomePage inherits Rectangle {
                     : Now.loading
                         ? "Загружаем трек…"
                         : Now.status == "" ? "Нажмите «Моя волна», чтобы начать." : Now.status;
-            color: #8e8e96;
+            color: Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
         }
@@ -235,7 +255,7 @@ component HomePage inherits Rectangle {
                 : root.error != ""
                     ? root.error
                     : "На главной пока пусто";
-            color: root.error != "" ? #ff8a80 : #8e8e96;
+            color: root.error != "" ? #ff8a80 : Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
         }
@@ -243,10 +263,10 @@ component HomePage inherits Rectangle {
             width: 140px;
             height: 38px;
             border-radius: 19px;
-            background: retry-ta.pressed ? #2e2e36 : #17171c;
+            background: retry-ta.pressed ? Theme.pressed : Theme.card;
             Text {
                 text: "Повторить";
-                color: #f5f5f7;
+                color: Theme.text;
                 font-size: 13px;
                 font-weight: 600;
                 horizontal-alignment: center;
@@ -278,11 +298,11 @@ component SegmentButton inherits Rectangle {
 
     height: 36px;
     border-radius: 18px;
-    background: root.selected ? #ffcc00 : #17171c;
+    background: root.selected ? Theme.accent : Theme.card;
 
     Text {
         text: root.label;
-        color: root.selected ? #111111 : #8e8e96;
+        color: root.selected ? Theme.on-accent : Theme.sub;
         font-size: 12px;
         font-weight: 600;
         horizontal-alignment: center;
@@ -300,7 +320,7 @@ component TrackRow inherits Rectangle {
     callback clicked();
 
     height: 64px;
-    background: row-ta.pressed ? #1c1c22 : transparent;
+    background: row-ta.pressed ? Theme.pressed : transparent;
 
     Rectangle {
         x: 0;
@@ -308,12 +328,12 @@ component TrackRow inherits Rectangle {
         width: 48px;
         height: 48px;
         border-radius: 8px;
-        background: #25252c;
+        background: Theme.cover;
         clip: true;
 
         Text {
             text: "♪";
-            color: #5a5a64;
+            color: Theme.muted;
             font-size: 22px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -331,7 +351,7 @@ component TrackRow inherits Rectangle {
         width: max(0px, root.width - 94px);
         height: 24px;
         text: root.item.title;
-        color: #f5f5f7;
+        color: Theme.text;
         font-size: 15px;
         font-weight: 600;
         vertical-alignment: center;
@@ -343,7 +363,7 @@ component TrackRow inherits Rectangle {
         width: max(0px, root.width - 94px);
         height: 22px;
         text: root.item.subtitle;
-        color: #8e8e96;
+        color: Theme.sub;
         font-size: 12px;
         vertical-alignment: center;
         overflow: elide;
@@ -354,10 +374,10 @@ component TrackRow inherits Rectangle {
         width: 26px;
         height: 18px;
         border-radius: 4px;
-        background: #2e2e36;
+        background: Theme.card2;
         Text {
             text: "18+";
-            color: #b9b9c2;
+            color: Theme.sub;
             font-size: 10px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -401,10 +421,10 @@ component CollectionPage inherits Rectangle {
                 width: 88px;
                 height: 38px;
                 border-radius: 19px;
-                background: back-ta.pressed ? #2e2e36 : #17171c;
+                background: back-ta.pressed ? Theme.pressed : Theme.card;
                 Text {
                     text: "‹  Назад";
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 14px;
                     font-weight: 600;
                     horizontal-alignment: center;
@@ -419,7 +439,7 @@ component CollectionPage inherits Rectangle {
                 width: root.detail-open ? max(0px, parent.width - 100px) : parent.width;
                 height: parent.height;
                 text: root.detail-open ? (root.title == "" ? (root.segment == 2 ? "Альбом" : "Плейлист") : root.title) : "Коллекция";
-                color: #f5f5f7;
+                color: Theme.text;
                 font-size: root.detail-open ? 18px : 28px;
                 font-weight: 700;
                 vertical-alignment: center;
@@ -462,7 +482,7 @@ component CollectionPage inherits Rectangle {
                         : root.detail-open
                             ? (root.segment == 2 ? "В альбоме пока нет треков" : "В плейлисте пока нет треков")
                             : root.segment == 1 ? "Пока нет любимых треков" : root.segment == 2 ? "Альбомов пока нет" : "Плейлистов пока нет";
-            color: root.error != "" ? #ff8a80 : #8e8e96;
+            color: root.error != "" ? #ff8a80 : Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
         }
@@ -471,10 +491,10 @@ component CollectionPage inherits Rectangle {
             width: 140px;
             height: 38px;
             border-radius: 19px;
-            background: retry-ta.pressed ? #2e2e36 : #17171c;
+            background: retry-ta.pressed ? Theme.pressed : Theme.card;
             Text {
                 text: "Повторить";
-                color: #f5f5f7;
+                color: Theme.text;
                 font-size: 13px;
                 font-weight: 600;
                 horizontal-alignment: center;
@@ -525,7 +545,7 @@ component SearchPage inherits Rectangle {
 
         Text {
             text: "Поиск";
-            color: #f5f5f7;
+            color: Theme.text;
             font-size: 28px;
             font-weight: 700;
         }
@@ -539,14 +559,14 @@ component SearchPage inherits Rectangle {
                 horizontal-stretch: 1;
                 height: 46px;
                 border-radius: 23px;
-                background: #202027;
+                background: Theme.card2;
                 if root.query == "" : Text {
                     x: 16px;
                     y: 10px;
                     width: parent.width - 32px;
                     height: 26px;
                     text: "Трек, артист, альбом";
-                    color: #5f5f66;
+                    color: Theme.muted;
                     font-size: 15px;
                     vertical-alignment: center;
                 }
@@ -556,7 +576,7 @@ component SearchPage inherits Rectangle {
                     width: parent.width - 32px;
                     height: 26px;
                     text <=> root.query;
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 15px;
                     single-line: true;
                     accepted => { root.submit(root.query); }
@@ -566,10 +586,10 @@ component SearchPage inherits Rectangle {
                 width: 68px;
                 height: 46px;
                 border-radius: 23px;
-                background: find-ta.pressed ? #e6b800 : #ffcc00;
+                background: find-ta.pressed ? Theme.accent-pressed : Theme.accent;
                 Text {
                     text: "Найти";
-                    color: #111111;
+                    color: Theme.on-accent;
                     font-size: 14px;
                     font-weight: 600;
                     horizontal-alignment: center;
@@ -588,7 +608,7 @@ component SearchPage inherits Rectangle {
                 : root.error != ""
                     ? root.error
                     : root.done ? "Ничего не найдено" : "Введите название трека или исполнителя.";
-            color: root.error != "" ? #ff8a80 : #8e8e96;
+            color: root.error != "" ? #ff8a80 : Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
         }
@@ -613,7 +633,7 @@ component LoginScreen inherits Rectangle {
     callback open-login();
     callback retry();
 
-    background: #0d0d10;
+    background: Theme.bg;
 
     VerticalLayout {
         alignment: center;
@@ -625,14 +645,14 @@ component LoginScreen inherits Rectangle {
 
         Text {
             text: "Вход в Яндекс Музыку";
-            color: #f5f5f7;
+            color: Theme.text;
             font-size: 26px;
             font-weight: 700;
             horizontal-alignment: center;
         }
         Text {
             text: root.code == "" ? "…" : root.code;
-            color: #ffdb4d;
+            color: Theme.accent;
             font-size: 42px;
             font-weight: 700;
             letter-spacing: 5px;
@@ -640,7 +660,7 @@ component LoginScreen inherits Rectangle {
         }
         Text {
             text: root.hint;
-            color: #8e8e96;
+            color: Theme.sub;
             font-size: 14px;
             wrap: word-wrap;
             horizontal-alignment: center;
@@ -648,10 +668,10 @@ component LoginScreen inherits Rectangle {
         Rectangle {
             height: 48px;
             border-radius: 24px;
-            background: open-ta.pressed ? #e6b800 : #ffcc00;
+            background: open-ta.pressed ? Theme.accent-pressed : Theme.accent;
             Text {
                 text: "Открыть ya.ru/device";
-                color: #111111;
+                color: Theme.on-accent;
                 font-size: 15px;
                 font-weight: 600;
                 horizontal-alignment: center;
@@ -667,10 +687,10 @@ component LoginScreen inherits Rectangle {
         if root.code != "": Rectangle {
             height: 48px;
             border-radius: 24px;
-            background: copy-ta.pressed ? #2e2e36 : #232329;
+            background: copy-ta.pressed ? Theme.pressed : Theme.card2;
             Text {
                 text: root.copied ? "Код скопирован" : "Скопировать код";
-                color: #f5f5f7;
+                color: Theme.text;
                 font-size: 15px;
                 font-weight: 600;
                 horizontal-alignment: center;
@@ -683,10 +703,10 @@ component LoginScreen inherits Rectangle {
         Rectangle {
             height: 48px;
             border-radius: 24px;
-            background: retry-ta.pressed ? #2e2e36 : #1a1a20;
+            background: retry-ta.pressed ? Theme.pressed : Theme.card2;
             Text {
                 text: "Получить новый код";
-                color: #8e8e96;
+                color: Theme.sub;
                 font-size: 15px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -714,8 +734,93 @@ component LoginScreen inherits Rectangle {
     }
 }
 
+/// Заголовок группы настроек в профиле.
+component SettingsHeading inherits Text {
+    in property <string> label;
+    text: root.label;
+    color: Theme.sub;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/// Строка настроек с переключателем: тап по всей строке меняет состояние.
+component SettingsSwitch inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled();
+
+    height: 52px;
+    border-radius: 14px;
+    background: Theme.card2;
+
+    Text {
+        x: 16px;
+        width: max(0px, parent.width - 88px);
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 15px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: parent.width - 60px;
+        y: 13px;
+        width: 44px;
+        height: 26px;
+        border-radius: 13px;
+        background: root.checked ? Theme.accent : Theme.pressed;
+
+        Rectangle {
+            x: root.checked ? 22px : 4px;
+            y: 4px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: root.checked ? Theme.on-accent : Theme.sub;
+        }
+    }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.toggled(); }
+    }
+}
+
+/// Кнопка настройки: то же, что `SegmentButton`, но тянется по ширине строки.
+component ProfileButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 48px;
+    border-radius: 14px;
+    background: Theme.card2;
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
 component ProfilePage inherits Rectangle {
     in property <string> version;
+    // 0 — высокое, 1 — оптимальное, 2 — экономное.
+    in property <int> quality: 0;
+    in property <bool> crossfade: false;
+
+    callback logout();
+    callback test-sound();
+    callback quality-changed(int);
+    callback crossfade-changed(bool);
 
     VerticalLayout {
         padding-left: 18px;
@@ -726,67 +831,86 @@ component ProfilePage inherits Rectangle {
 
         Text {
             text: "Профиль";
-            color: #f5f5f7;
+            color: Theme.text;
             font-size: 28px;
             font-weight: 700;
         }
-        Card {
-            heading: "Вы вошли в аккаунт";
-            text: "Токен сохранён в конфигурации приложения. Вход и продление сессии работают по коду устройства.";
-        }
-        Rectangle {
-            height: 48px;
-            border-radius: 14px;
-            background: #232329;
-            Text {
-                text: "Выйти из аккаунта";
-                color: #f5f5f7;
-                font-size: 15px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            TouchArea {
-                clicked => { root.logout(); }
-            }
-        }
-        Rectangle {
-            height: 48px;
-            border-radius: 14px;
-            background: #232329;
-            Text {
-                text: "Проверить звонок (MP3)";
-                color: #f5f5f7;
-                font-size: 15px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            TouchArea {
-                clicked => { root.test-sound(); }
-            }
-        }
-        Text {
-            text: "Версия " + root.version;
-            color: #8e8e96;
-            font-size: 12px;
-        }
-        Text {
-            text: "Неофициальный клиент. Не связан с ООО «Яндекс».";
-            color: #5f5f66;
-            font-size: 12px;
-            wrap: word-wrap;
-        }
-        Rectangle { vertical-stretch: 1; background: transparent; }
-    }
 
-    callback logout();
-    callback test-sound();
+        // Настроек стало больше, чем помещается на 360×800 с мини-плеером:
+        // прокручиваем содержимое, заголовок остаётся на месте.
+        Flickable {
+            vertical-stretch: 1;
+            viewport-width: self.width;
+            viewport-height: body.preferred-height;
+
+            body := VerticalLayout {
+                width: parent.viewport-width;
+                spacing: 12px;
+
+                Card {
+                    heading: "Вы вошли в аккаунт";
+                    text: "Токен сохранён в конфигурации приложения. Вход и продление сессии работают по коду устройства.";
+                }
+
+                SettingsHeading { label: "Качество звука"; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+
+                    SegmentButton {
+                        label: "Высокое";
+                        selected: root.quality == 0;
+                        horizontal-stretch: 1;
+                        clicked => { root.quality-changed(0); }
+                    }
+                    SegmentButton {
+                        label: "Оптимальное";
+                        selected: root.quality == 1;
+                        horizontal-stretch: 1;
+                        clicked => { root.quality-changed(1); }
+                    }
+                    SegmentButton {
+                        label: "Экономное";
+                        selected: root.quality == 2;
+                        horizontal-stretch: 1;
+                        clicked => { root.quality-changed(2); }
+                    }
+                }
+
+                SettingsHeading { label: "Кроссфейд"; }
+                SettingsSwitch {
+                    label: "Плавный переход, 6 секунд";
+                    checked: root.crossfade;
+                    toggled => { root.crossfade-changed(!root.crossfade); }
+                }
+
+                ProfileButton {
+                    label: "Выйти из аккаунта";
+                    clicked => { root.logout(); }
+                }
+                ProfileButton {
+                    label: "Проверить звонок (MP3)";
+                    clicked => { root.test-sound(); }
+                }
+                Text {
+                    text: "Версия " + root.version;
+                    color: Theme.sub;
+                    font-size: 12px;
+                }
+                Text {
+                    text: "Неофициальный клиент. Не связан с ООО «Яндекс».";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
 }
 
 component MiniPlayer inherits Rectangle {
     height: 66px;
-    background: #16161b;
+    background: Theme.mini;
 
     callback open();
 
@@ -801,12 +925,12 @@ component MiniPlayer inherits Rectangle {
             width: 48px;
             height: 48px;
             border-radius: 8px;
-            background: #25252c;
+            background: Theme.cover;
             clip: true;
 
             Text {
                 text: "♪";
-                color: #5a5a64;
+                color: Theme.muted;
                 font-size: 24px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -833,14 +957,14 @@ component MiniPlayer inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: Now.title;
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 14px;
                     font-weight: 600;
                     overflow: elide;
                 }
                 Text {
                     text: Now.artists;
-                    color: #8e8e96;
+                    color: Theme.sub;
                     font-size: 12px;
                     overflow: elide;
                 }
@@ -858,7 +982,7 @@ component MiniPlayer inherits Rectangle {
             background: transparent;
             Text {
                 text: Now.playing ? "❚❚" : "▶";
-                color: #f5f5f7;
+                color: Theme.text;
                 font-size: 20px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -875,7 +999,7 @@ component MiniPlayer inherits Rectangle {
             background: transparent;
             Text {
                 text: "⏭";
-                color: #8e8e96;
+                color: Theme.sub;
                 font-size: 18px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -901,7 +1025,7 @@ component MiniPlayer inherits Rectangle {
         y: parent.height - 2px;
         width: parent.width * Now.progress;
         height: 2px;
-        background: #ffcc00;
+        background: Theme.accent;
     }
 }
 
@@ -920,7 +1044,7 @@ component NavButton inherits Rectangle {
         height: 30px;
         Text {
             text: root.label;
-            color: root.selected ? #ffcc00 : #8e8e96;
+            color: root.selected ? Theme.accent : Theme.sub;
             font-size: 12px;
             font-weight: root.selected ? 600 : 400;
             horizontal-alignment: center;
@@ -933,7 +1057,7 @@ component NavButton inherits Rectangle {
         width: 24px;
         height: 3px;
         border-radius: 2px;
-        background: root.selected ? #ffcc00 : transparent;
+        background: root.selected ? Theme.accent : transparent;
     }
     TouchArea {
         width: parent.width;
@@ -956,13 +1080,13 @@ component ToggleButton inherits Rectangle {
         spacing: 0px;
         Text {
             text: root.icon;
-            color: root.active ? #ffcc00 : #f5f5f7;
+            color: root.active ? Theme.accent : Theme.text;
             font-size: 22px;
             horizontal-alignment: center;
         }
         Text {
             text: root.label;
-            color: root.active ? #ffcc00 : #8e8e96;
+            color: root.active ? Theme.accent : Theme.sub;
             font-size: 10px;
             horizontal-alignment: center;
         }
@@ -979,7 +1103,7 @@ component ToggleButton inherits Rectangle {
 component PlayerOverlay inherits Rectangle {
     callback close();
 
-    background: #0d0d10;
+    background: Theme.bg;
 
     // Слой непрозрачный: пустые места не должны пропускать тапы к страницам под ним.
     TouchArea {
@@ -1009,10 +1133,10 @@ component PlayerOverlay inherits Rectangle {
                 width: 96px;
                 height: 40px;
                 border-radius: 20px;
-                background: back-ta.pressed ? #2e2e36 : #17171c;
+                background: back-ta.pressed ? Theme.pressed : Theme.card;
                 Text {
                     text: "‹  Назад";
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 14px;
                     font-weight: 600;
                     horizontal-alignment: center;
@@ -1035,7 +1159,7 @@ component PlayerOverlay inherits Rectangle {
                 width: parent.width - 208px;
                 height: parent.height;
                 text: Now.source;
-                color: #8e8e96;
+                color: Theme.sub;
                 font-size: 12px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -1052,12 +1176,12 @@ component PlayerOverlay inherits Rectangle {
                 width: root.cover-size;
                 height: root.cover-size;
                 border-radius: 18px;
-                background: #17171c;
+                background: Theme.card;
                 clip: true;
 
                 Text {
                     text: "♪";
-                    color: #2e2e36;
+                    color: Theme.muted;
                     font-size: 96px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -1073,7 +1197,7 @@ component PlayerOverlay inherits Rectangle {
 
         Text {
             text: Now.title;
-            color: #f5f5f7;
+            color: Theme.text;
             font-size: 23px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -1084,7 +1208,7 @@ component PlayerOverlay inherits Rectangle {
         }
         Text {
             text: Now.artists;
-            color: #8e8e96;
+            color: Theme.sub;
             font-size: 14px;
             horizontal-alignment: center;
             overflow: elide;
@@ -1110,7 +1234,7 @@ component PlayerOverlay inherits Rectangle {
                     width: parent.width;
                     height: 4px;
                     border-radius: 2px;
-                    background: #2e2e36;
+                    background: Theme.pressed;
                 }
                 Rectangle {
                     x: 0;
@@ -1118,7 +1242,7 @@ component PlayerOverlay inherits Rectangle {
                     width: parent.width * seek-area.shown;
                     height: 4px;
                     border-radius: 2px;
-                    background: #ffcc00;
+                    background: Theme.accent;
                 }
                 Rectangle {
                     x: clamp(parent.width * seek-area.shown - 7px, 0px, parent.width - 14px);
@@ -1126,7 +1250,7 @@ component PlayerOverlay inherits Rectangle {
                     width: 14px;
                     height: 14px;
                     border-radius: 7px;
-                    background: #ffcc00;
+                    background: Theme.accent;
                 }
 
                 pointer-event(e) => {
@@ -1145,14 +1269,14 @@ component PlayerOverlay inherits Rectangle {
                 x: 0;
                 width: parent.width;
                 text: Now.position-text;
-                color: #8e8e96;
+                color: Theme.sub;
                 font-size: 12px;
             }
             Text {
                 x: 0;
                 width: parent.width;
                 text: Now.duration-text;
-                color: #8e8e96;
+                color: Theme.sub;
                 font-size: 12px;
                 horizontal-alignment: right;
             }
@@ -1170,7 +1294,7 @@ component PlayerOverlay inherits Rectangle {
                 background: transparent;
                 Text {
                     text: "⏮";
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 26px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -1188,10 +1312,10 @@ component PlayerOverlay inherits Rectangle {
                 width: 72px;
                 height: 72px;
                 border-radius: 36px;
-                background: big-play.pressed ? #e6b800 : #ffcc00;
+                background: big-play.pressed ? Theme.accent-pressed : Theme.accent;
                 Text {
                     text: Now.playing ? "❚❚" : "▶";
-                    color: #111111;
+                    color: Theme.on-accent;
                     font-size: 26px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -1209,7 +1333,7 @@ component PlayerOverlay inherits Rectangle {
                 background: transparent;
                 Text {
                     text: "⏭";
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 26px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -1262,7 +1386,7 @@ component PlayerOverlay inherits Rectangle {
     if Now.queue-open: Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #0d0d10;
+        background: Theme.bg;
         clip: true;
 
         // Панель непрозрачная: пустые тапы не должны попадать в плеер под ней.
@@ -1290,10 +1414,10 @@ component PlayerOverlay inherits Rectangle {
                     width: 96px;
                     height: 40px;
                     border-radius: 20px;
-                    background: queue-back-ta.pressed ? #2e2e36 : #17171c;
+                    background: queue-back-ta.pressed ? Theme.pressed : Theme.card;
                     Text {
                         text: "‹  Назад";
-                        color: #f5f5f7;
+                        color: Theme.text;
                         font-size: 14px;
                         font-weight: 600;
                         horizontal-alignment: center;
@@ -1308,7 +1432,7 @@ component PlayerOverlay inherits Rectangle {
                     width: parent.width - 104px;
                     height: parent.height;
                     text: "Далее";
-                    color: #f5f5f7;
+                    color: Theme.text;
                     font-size: 20px;
                     font-weight: 700;
                     horizontal-alignment: center;
@@ -1320,7 +1444,7 @@ component PlayerOverlay inherits Rectangle {
                 text: Now.queue-rows.length == 0
                     ? "Очередь пуста"
                     : "Далее · " + Now.queue-rows.length;
-                color: #8e8e96;
+                color: Theme.sub;
                 font-size: 12px;
             }
 
@@ -1361,9 +1485,13 @@ export component App inherits Window {
     in-out property <string> home-error: "";
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
+    // Настройки профиля. Индекс качества совпадает с `Config`:
+    // 0/1/2 — высокое/оптимальное/экономное.
+    in-out property <int> quality-index: 0;
+    in-out property <bool> crossfade-on: false;
 
     title: "Яндекс Музыка RS";
-    background: #0d0d10;
+    background: Theme.bg;
 
     callback select-tab(int);
     callback play-wave();
@@ -1381,11 +1509,13 @@ export component App inherits Window {
     callback retry-login();
     callback logout();
     callback test-sound();
+    callback quality-changed(int);
+    callback crossfade-changed(bool);
 
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #0d0d10;
+        background: Theme.bg;
 
         VerticalLayout {
             width: parent.width;
@@ -1435,6 +1565,10 @@ export component App inherits Window {
                 }
                 if root.logged-in && root.tab == 3: ProfilePage {
                     version: root.version;
+                    quality: root.quality-index;
+                    crossfade: root.crossfade-on;
+                    quality-changed(index) => { root.quality-changed(index); }
+                    crossfade-changed(on) => { root.crossfade-changed(on); }
                     logout => {
                         root.player-open = false;
                         root.logout();
@@ -1451,11 +1585,11 @@ export component App inherits Window {
             }
             if root.logged-in: Rectangle {
                 height: 1px;
-                background: #232329;
+                background: Theme.line;
             }
             if root.logged-in: Rectangle {
                 height: 56px;
-                background: #101014;
+                background: Theme.nav;
                 HorizontalLayout {
                     NavButton {
                         label: "Главная";

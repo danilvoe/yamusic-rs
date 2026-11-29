@@ -429,6 +429,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     // Сохранённый токен — сразу в аккаунт; иначе показываем код устройства.
     let cfg = config::Config::load();
+    // Настройки звука применяем до входа: качество влияет на выбор потока,
+    // кроссфейд — на запуск следующего трека.
+    api::QUALITY.store(cfg.quality, Ordering::Relaxed);
+    ui.global::<Now>().set_quality(cfg.quality.into());
+    ui.set_quality_index(cfg.quality.into());
+    ui.set_crossfade_on(cfg.crossfade_secs > 0);
+    player.send(Cmd::Crossfade(cfg.crossfade()));
     if let Some(token) = cfg.token.clone() {
         log("вход: найден сохранённый токен");
         let api = Arc::new(api::Api::new(&token));
@@ -662,6 +669,37 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
     ui.on_test_sound(tone::start);
+
+    {
+        let weak = ui.as_weak();
+        ui.on_quality_changed(move |index| {
+            let quality = index.clamp(0, 2) as u8;
+            let mut cfg = config::Config::load();
+            cfg.quality = quality;
+            cfg.save();
+            api::QUALITY.store(quality, Ordering::Relaxed);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_quality_index(quality.into());
+                ui.global::<Now>().set_quality(quality.into());
+            }
+            log(format!("настройки: качество {quality}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_crossfade_changed(move |on| {
+            let mut cfg = config::Config::load();
+            cfg.crossfade_secs = if on { config::CROSSFADE_SECS } else { 0 };
+            cfg.save();
+            player.send(Cmd::Crossfade(cfg.crossfade()));
+            if let Some(ui) = weak.upgrade() {
+                ui.set_crossfade_on(on);
+            }
+            log(format!("настройки: кроссфейд {on}"));
+        });
+    }
 
     {
         let weak = ui.as_weak();
