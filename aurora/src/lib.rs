@@ -436,6 +436,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_quality_index(cfg.quality.into());
     ui.set_crossfade_on(cfg.crossfade_secs > 0);
     player.send(Cmd::Crossfade(cfg.crossfade()));
+    // Эквалайзер применяем до входа, как и остальные настройки звука: пресет
+    // и полосы уже действуют на первый включённый трек.
+    player.eq.set(cfg.eq_on, cfg.eq_preamp, &cfg.eq_gains);
+    ui.set_eq_on(cfg.eq_on);
+    let eq_preset = cfg.eq_preset.min(eq::PRESETS.len() - 1);
+    ui.set_eq_preset(eq_preset as i32);
+    let eq_names: Vec<slint::SharedString> =
+        eq::PRESETS.iter().map(|(name, _)| (*name).into()).collect();
+    ui.set_eq_presets(ModelRc::new(VecModel::from(eq_names)));
+    ui.set_eq_gains(ModelRc::new(VecModel::from(cfg.eq_gains.to_vec())));
     if let Some(token) = cfg.token.clone() {
         log("вход: найден сохранённый токен");
         let api = Arc::new(api::Api::new(&token));
@@ -698,6 +708,87 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 ui.set_crossfade_on(on);
             }
             log(format!("настройки: кроссфейд {on}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_eq_toggle(move || {
+            let mut cfg = config::Config::load();
+            cfg.eq_on = !cfg.eq_on;
+            cfg.save();
+            player.eq.set(cfg.eq_on, cfg.eq_preamp, &cfg.eq_gains);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_eq_on(cfg.eq_on);
+            }
+            log(format!("настройки: эквалайзер {}", cfg.eq_on));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_eq_preset_pick(move |index| {
+            let mut cfg = config::Config::load();
+            let index = index.clamp(0, eq::PRESETS.len() as i32 - 1) as usize;
+            cfg.eq_preset = index;
+            // Нулевой пресет — «Своя настройка»: полосы не трогаем.
+            if index > 0 {
+                cfg.eq_gains = eq::PRESETS[index].1;
+            }
+            cfg.save();
+            player.eq.set(cfg.eq_on, cfg.eq_preamp, &cfg.eq_gains);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_eq_preset(index as i32);
+                ui.set_eq_gains(ModelRc::new(VecModel::from(cfg.eq_gains.to_vec())));
+            }
+            log(format!("настройки: пресет эквалайзера {index}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_eq_band(move |index, value| {
+            let index = index.clamp(0, 9) as usize;
+            // Полшага по 0,5 дБ: палец не должен давать сотые.
+            let value = ((value * 2.0).round() / 2.0).clamp(-12.0, 12.0);
+            let mut cfg = config::Config::load();
+            // Ничего не поменялось: не пишем файл на каждый пиксель движения.
+            if (cfg.eq_gains[index] - value).abs() < f32::EPSILON && cfg.eq_preset == 0 {
+                return;
+            }
+            cfg.eq_gains[index] = value;
+            // Ручная правка полосы сбрасывает пресет на «Свою настройку».
+            cfg.eq_preset = 0;
+            cfg.save();
+            player.eq.set(cfg.eq_on, cfg.eq_preamp, &cfg.eq_gains);
+            if let Some(ui) = weak.upgrade() {
+                let gains = ui.get_eq_gains();
+                if index < gains.row_count() {
+                    gains.set_row_data(index, value);
+                }
+                ui.set_eq_preset(0);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_eq_open_panel(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_eq_open(true);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_eq_close_panel(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_eq_open(false);
+            }
         });
     }
 
