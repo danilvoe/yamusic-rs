@@ -69,10 +69,12 @@ mod ynison;
 mod collection;
 mod home;
 mod intents;
+mod lyrics;
 #[allow(dead_code)]
 mod media;
 mod output;
 mod search;
+mod sleep;
 #[allow(dead_code)]
 mod secret;
 mod sys;
@@ -85,7 +87,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 slint::include_modules!();
 
@@ -213,6 +215,7 @@ fn sync_now(ui: &App, player: &Player) {
     });
     now.set_shuffle(s.shuffle);
     sync_queue(ui, &s);
+    lyrics::sync(ui, &s);
 
     match &s.track {
         Some(track) => {
@@ -373,6 +376,7 @@ fn start_login(ui: &App, player: Player) {
                                 ui.set_login_hint("".into());
                                 let api = Arc::new(api::Api::new(&access));
                                 let images = IMAGES.with(|i| i.clone());
+                                lyrics::start(&ui, api.clone());
                                 search::start(&ui, api.clone(), images.clone());
                                 home::start(&ui, api.clone(), images.clone(), home_player);
                                 collection::start(&ui, api, images, collection_player);
@@ -426,6 +430,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
     log("aurora: media запущен");
+    // Таймер сна: остаток считается в общем тике 300 мс.
+    let sleep_timer = Rc::new(RefCell::new(sleep::SleepTimer::default()));
 
     // Сохранённый токен — сразу в аккаунт; иначе показываем код устройства.
     let cfg = config::Config::load();
@@ -450,6 +456,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         log("вход: найден сохранённый токен");
         let api = Arc::new(api::Api::new(&token));
         let images = IMAGES.with(|i| i.clone());
+        lyrics::start(&ui, api.clone());
         search::start(&ui, api.clone(), images.clone());
         home::start(&ui, api.clone(), images.clone(), player.clone());
         collection::start(&ui, api, images, player.clone());
@@ -549,6 +556,43 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
 
     {
+        let player = player.clone();
+        let sleep_timer = sleep_timer.clone();
+        ui.global::<Now>().on_start_timer(move |minutes, end_of_track| {
+            let timer = if end_of_track {
+                // «После трека» без текущего трека ставить не на что.
+                let Some(id) = player.state().track.as_ref().map(|t| t.id.clone()) else {
+                    log("таймер сна: нет трека");
+                    return;
+                };
+                sleep::SleepTimer { at: None, after_track: Some(id) }
+            } else {
+                sleep::SleepTimer {
+                    at: Some(Instant::now() + Duration::from_secs(minutes.max(1) as u64 * 60)),
+                    after_track: None,
+                }
+            };
+            *sleep_timer.borrow_mut() = timer;
+            log(format!("таймер сна: {} мин, после трека={end_of_track}", minutes.max(1)));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let sleep_timer = sleep_timer.clone();
+        ui.global::<Now>().on_stop_timer(move || {
+            *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
+            // Не ждём тика 300 мс: панель и кнопка гаснут сразу.
+            if let Some(ui) = weak.upgrade() {
+                let now = ui.global::<Now>();
+                now.set_timer_on(false);
+                now.set_timer_left("".into());
+            }
+            log("таймер сна: выключен");
+        });
+    }
+
+    {
         let weak = ui.as_weak();
         let player = player.clone();
         ui.global::<Now>().on_jump(move |index| {
@@ -574,6 +618,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let weak = ui.as_weak();
         let player = player.clone();
+        let sleep_timer = sleep_timer.clone();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
             let Some(ui) = weak.upgrade() else { return };
             // Повторный тап по иконке: RuntimeManager присылает Start уже
@@ -597,6 +642,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             ticks += 1;
             sync_now(&ui, &player);
+            sleep::tick(&ui, &player, &sleep_timer);
             // Коллекция открыта раньше, чем плеер получил uid: повторяем
             // загрузку из общего таймера, пока аккаунт не подключится.
             if ui.get_tab() == 1 {
@@ -805,6 +851,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let weak = ui.as_weak();
         let player = player.clone();
+        let sleep_timer = sleep_timer.clone();
         ui.on_logout(move || {
             let Some(ui) = weak.upgrade() else { return };
             // Старый поток опроса не должен вернуть аккаунт после выхода.
@@ -813,6 +860,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
             search::clear();
             collection::clear();
             home::clear();
+            lyrics::clear();
+            // Таймер сна пережил бы выход и выключил чужую сессию.
+            *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
+            {
+                let now = ui.global::<Now>();
+                now.set_timer_on(false);
+                now.set_timer_left("".into());
+                now.set_timer_open(false);
+                now.set_queue_open(false);
+            }
             player.send(Cmd::Logout);
             let mut cfg = config::Config::load();
             if let Some(token) = cfg.token.clone() {

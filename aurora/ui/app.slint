@@ -68,6 +68,18 @@ export global Now {
     in-out property <int> quality: 0;
     in-out property <bool> timer-on: false;
     in-out property <string> timer-left: "";
+    // Панель таймера сна: пресет в минутах и режим «после текущего трека».
+    in-out property <bool> timer-open: false;
+    in-out property <int> timer-minutes: 30;
+    in-out property <bool> timer-end-of-track: false;
+    // Панель текста песни. Строки строит Rust; `lyric` — номер поющейся
+    // строки синхронного текста, -1 — обычный текст или тишина.
+    in-out property <bool> lyrics-open: false;
+    in-out property <bool> lyrics-loading: false;
+    in-out property <bool> lyrics-synced: false;
+    in-out property <[string]> lyrics-rows;
+    in-out property <int> lyric: -1;
+    in-out property <bool> has-lyrics: false;
     // Панель очереди в полноэкранном плеере. Строки строит Rust из
     // `Shared.upcoming`; здесь только показ и выбор.
     in-out property <bool> queue-open: false;
@@ -1329,6 +1341,9 @@ component PlayerOverlay inherits Rectangle {
 
     // Квадрат обложки: на 360×800 это 288 px, на большом экране — до 420 px.
     property <length> cover-size: min(root.width - 48px, max(140px, root.height * 0.36), 420px);
+    // Смещение текста песни: у активной строки сюда пишется её позиция,
+    // чтобы она встала на якорь (как в android LyricsLines).
+    property <length> lyrics-target;
 
     VerticalLayout {
         width: parent.width;
@@ -1360,9 +1375,13 @@ component PlayerOverlay inherits Rectangle {
                 }
                 back-ta := TouchArea {
                     clicked => {
-                        // «Назад» сначала закрывает очередь: полноэкранный
+                        // «Назад» закрывает верхнюю панель: полноэкранный
                         // плеер остаётся открытым.
-                        if Now.queue-open {
+                        if Now.lyrics-open {
+                            Now.lyrics-open = false;
+                        } else if Now.timer-open {
+                            Now.timer-open = false;
+                        } else if Now.queue-open {
                             Now.toggle-queue();
                         } else {
                             root.close();
@@ -1595,6 +1614,28 @@ component PlayerOverlay inherits Rectangle {
                 clicked => { Now.toggle-queue(); }
             }
         }
+
+        // Второй ряд: текст песни и таймер сна.
+        HorizontalLayout {
+            height: 52px;
+            alignment: center;
+            spacing: 24px;
+
+            ToggleButton {
+                width: 110px;
+                icon: "≡";
+                label: "Текст";
+                active: Now.lyrics-open;
+                clicked => { Now.lyrics-open = true; }
+            }
+            ToggleButton {
+                width: 110px;
+                icon: "◷";
+                label: Now.timer-on ? Now.timer-left : "Таймер";
+                active: Now.timer-on;
+                clicked => { Now.timer-open = true; }
+            }
+        }
     }
 
     // Очередь поверх всего плеера: обложка и управление остаются под ней.
@@ -1673,6 +1714,299 @@ component PlayerOverlay inherits Rectangle {
                     y: i * 64px;
                     item: row;
                     clicked => { Now.jump(i); }
+                }
+            }
+        }
+    }
+
+    // Текст песни поверх плеера и очереди. Синхронный текст подтягивается к
+    // поющейся строке, обычный — прокручивается пальцем.
+    if Now.lyrics-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.bg;
+        clip: true;
+
+        // Панель непрозрачная: пустые тапы не должны попадать в плеер под ней.
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+        }
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: Chrome.top-inset + 8px;
+            padding-bottom: 12px;
+            spacing: 10px;
+
+            Rectangle {
+                height: 44px;
+                background: transparent;
+
+                Rectangle {
+                    x: 0;
+                    y: 2px;
+                    width: 96px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: lyrics-back-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "‹  Назад";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    lyrics-back-ta := TouchArea {
+                        clicked => { Now.lyrics-open = false; }
+                    }
+                }
+                Text {
+                    x: 104px;
+                    width: parent.width - 104px;
+                    height: parent.height;
+                    text: "Текст песни";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if Now.lyrics-loading: Text {
+                text: "Загружаем текст…";
+                color: Theme.sub;
+                font-size: 15px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                vertical-stretch: 1;
+            }
+
+            if !Now.lyrics-loading && Now.lyrics-rows.length == 0: Text {
+                text: "Текст песни не найден";
+                color: Theme.sub;
+                font-size: 15px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                vertical-stretch: 1;
+            }
+
+            // Синхронный текст: активная строка держится на высоте 35%.
+            if !Now.lyrics-loading && Now.lyrics-synced: Rectangle {
+                vertical-stretch: 1;
+                background: transparent;
+                clip: true;
+
+                VerticalLayout {
+                    // Пока номер строки неизвестен, текст стоит у якоря: старый
+                    // `lyrics-target` от прошлого трека не должен его сдвигать.
+                    y: Now.lyric < 0
+                        ? parent.height * 0.35
+                        : parent.height * 0.35 - root.lyrics-target;
+                    animate y {
+                        duration: 450ms;
+                        easing: ease-in-out;
+                    }
+                    width: parent.width;
+                    height: self.preferred-height;
+                    alignment: start;
+                    spacing: 18px;
+                    for line[i] in Now.lyrics-rows: Text {
+                        property <bool> active: i == Now.lyric;
+                        text: line;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        font-size: 22px;
+                        font-weight: 700;
+                        color: self.active ? Theme.accent : (i < Now.lyric ? Theme.muted : Theme.sub);
+                        animate color { duration: 300ms; }
+                        init => {
+                            if self.active {
+                                root.lyrics-target = self.y;
+                            }
+                        }
+                        changed active => {
+                            if self.active {
+                                root.lyrics-target = self.y;
+                            }
+                        }
+                        changed y => {
+                            if self.active {
+                                root.lyrics-target = self.y;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Обычный текст: без времени, просто список строк.
+            if !Now.lyrics-loading && !Now.lyrics-synced && Now.lyrics-rows.length > 0: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, lyrics-flow.preferred-height);
+
+                lyrics-flow := VerticalLayout {
+                    width: parent.width;
+                    spacing: 15px;
+                    for line[i] in Now.lyrics-rows: Text {
+                        text: line;
+                        wrap: word-wrap;
+                        font-size: 19px;
+                        color: Theme.text;
+                    }
+                }
+            }
+        }
+    }
+
+    // Таймер сна: пресеты, режим «после трека» и одна большая кнопка.
+    if Now.timer-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.bg;
+        clip: true;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+        }
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: Chrome.top-inset + 8px;
+            padding-bottom: 20px;
+            spacing: 12px;
+
+            Rectangle {
+                height: 44px;
+                background: transparent;
+
+                Rectangle {
+                    x: 0;
+                    y: 2px;
+                    width: 96px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: timer-back-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "‹  Назад";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    timer-back-ta := TouchArea {
+                        clicked => { Now.timer-open = false; }
+                    }
+                }
+                Text {
+                    x: 104px;
+                    width: parent.width - 104px;
+                    height: parent.height;
+                    text: "Таймер сна";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: Now.timer-on ? "Остановим через " + Now.timer-left : "Выберите время";
+                color: Now.timer-on ? Theme.accent : Theme.sub;
+                font-size: 15px;
+            }
+
+            HorizontalLayout {
+                height: 36px;
+                spacing: 8px;
+
+                SegmentButton {
+                    label: "15";
+                    selected: Now.timer-minutes == 15;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Now.timer-minutes = 15;
+                        Now.timer-end-of-track = false;
+                    }
+                }
+                SegmentButton {
+                    label: "30";
+                    selected: Now.timer-minutes == 30;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Now.timer-minutes = 30;
+                        Now.timer-end-of-track = false;
+                    }
+                }
+                SegmentButton {
+                    label: "45";
+                    selected: Now.timer-minutes == 45;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Now.timer-minutes = 45;
+                        Now.timer-end-of-track = false;
+                    }
+                }
+                SegmentButton {
+                    label: "60";
+                    selected: Now.timer-minutes == 60;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Now.timer-minutes = 60;
+                        Now.timer-end-of-track = false;
+                    }
+                }
+                SegmentButton {
+                    label: "90";
+                    selected: Now.timer-minutes == 90;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Now.timer-minutes = 90;
+                        Now.timer-end-of-track = false;
+                    }
+                }
+            }
+
+            SettingsSwitch {
+                label: "Остановиться после трека";
+                checked: Now.timer-end-of-track;
+                toggled => { Now.timer-end-of-track = !Now.timer-end-of-track; }
+            }
+
+            Rectangle { vertical-stretch: 1; background: transparent; }
+
+            Rectangle {
+                height: 48px;
+                border-radius: 24px;
+                background: timer-run-ta.pressed ? Theme.accent-pressed : Theme.accent;
+                Text {
+                    text: Now.timer-on ? "Остановить" : "Запустить";
+                    color: Theme.on-accent;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                timer-run-ta := TouchArea {
+                    clicked => {
+                        if Now.timer-on {
+                            Now.stop-timer();
+                        } else {
+                            Now.start-timer(Now.timer-minutes, Now.timer-end-of-track);
+                        }
+                        Now.timer-open = false;
+                    }
                 }
             }
         }
@@ -1802,6 +2136,9 @@ export component App inherits Window {
                     eq-toggle => { root.eq-toggle(); }
                     eq-open-panel => { root.eq-open-panel(); }
                     logout => {
+                        Now.lyrics-open = false;
+                        Now.timer-open = false;
+                        Now.queue-open = false;
                         root.player-open = false;
                         root.logout();
                     }
@@ -1811,6 +2148,8 @@ export component App inherits Window {
 
             if root.logged-in && Now.has-track: MiniPlayer {
                 open => {
+                    Now.lyrics-open = false;
+                    Now.timer-open = false;
                     Now.queue-open = false;
                     root.player-open = true;
                 }
@@ -1857,6 +2196,8 @@ export component App inherits Window {
             width: parent.width;
             height: parent.height;
             close => {
+                Now.lyrics-open = false;
+                Now.timer-open = false;
                 Now.queue-open = false;
                 root.player-open = false;
             }
