@@ -816,11 +816,16 @@ component ProfilePage inherits Rectangle {
     // 0 — высокое, 1 — оптимальное, 2 — экономное.
     in property <int> quality: 0;
     in property <bool> crossfade: false;
+    in property <bool> eq-on: false;
+    in property <int> eq-preset: 0;
+    in property <[string]> eq-presets;
 
     callback logout();
     callback test-sound();
     callback quality-changed(int);
     callback crossfade-changed(bool);
+    callback eq-toggle();
+    callback eq-open-panel();
 
     VerticalLayout {
         padding-left: 18px;
@@ -884,6 +889,27 @@ component ProfilePage inherits Rectangle {
                     toggled => { root.crossfade-changed(!root.crossfade); }
                 }
 
+                SettingsHeading { label: "Эквалайзер"; }
+                SettingsSwitch {
+                    label: "Включить эквалайзер";
+                    checked: root.eq-on;
+                    toggled => { root.eq-toggle(); }
+                }
+                ProfileButton {
+                    label: "Настроить эквалайзер";
+                    clicked => { root.eq-open-panel(); }
+                }
+                Text {
+                    text: root.eq-on
+                        ? "Включён · " + (root.eq-presets.length > 0
+                            ? root.eq-presets[clamp(root.eq-preset, 0, root.eq-presets.length - 1)]
+                            : "")
+                        : "Выключен";
+                    color: Theme.sub;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+
                 ProfileButton {
                     label: "Выйти из аккаунта";
                     clicked => { root.logout(); }
@@ -904,6 +930,196 @@ component ProfilePage inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
+        }
+    }
+}
+
+/// Вертикальный ползунок полосы эквалайзера: координата по y отображается
+/// на диапазон −12…+12 дБ, как в Android-клиенте.
+component EqSlider inherits Rectangle {
+    in property <float> value;
+    in property <bool> enabled: true;
+    callback changed(float);
+
+    width: 28px;
+    property <float> k: clamp((root.value + 12) / 24, 0.0, 1.0);
+
+    // Дорожка по центру: сверху +12, снизу −12.
+    Rectangle {
+        x: (root.width - 4px) / 2;
+        y: 8px;
+        width: 4px;
+        height: max(0px, root.height - 16px);
+        border-radius: 2px;
+        background: Theme.pressed;
+    }
+    // Ручка: 22 px, чтобы попадать пальцем и не вылезать за колонку.
+    Rectangle {
+        x: (root.width - 22px) / 2;
+        y: max(0px, min(root.height - 22px, 8px + (1 - root.k) * (root.height - 16px) - 11px));
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.enabled ? Theme.accent : Theme.pressed;
+    }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.changed(-12 + (1 - max(0.0, min(1.0, (self.mouse-y - 8px) / (root.height - 16px)))) * 24);
+            }
+        }
+        moved => {
+            root.changed(-12 + (1 - max(0.0, min(1.0, (self.mouse-y - 8px) / (root.height - 16px)))) * 24);
+        }
+    }
+}
+
+/// Полноэкранная панель эквалайзера поверх страниц и навигации. Отдельного
+/// окна нет: слой растянут по окну `App`, как `PlayerOverlay`.
+component EqPanel inherits Rectangle {
+    in property <bool> eq-on: false;
+    in property <int> eq-preset: 0;
+    in property <[string]> eq-presets;
+    in property <[float]> eq-gains;
+    callback eq-toggle();
+    callback eq-preset-pick(int);
+    callback eq-band(int, float);
+    callback close();
+
+    // Подписи частот те же, что `eq::FREQS` в общем коде.
+    property <[string]> band-labels: ["60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"];
+
+    background: Theme.bg;
+
+    // Слой непрозрачный: пустые места не пропускают тапы к профилю под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 16px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: back-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                back-ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: "Эквалайзер";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        SettingsSwitch {
+            label: "Включить эквалайзер";
+            checked: root.eq-on;
+            toggled => { root.eq-toggle(); }
+        }
+
+        // Пресетов 19: горизонтальная прокрутка, как в Android-клиенте.
+        Flickable {
+            height: 38px;
+            content-width: chips.preferred-width;
+            content-height: self.height;
+
+            chips := HorizontalLayout {
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: 8px;
+                for preset[i] in root.eq-presets: Rectangle {
+                    width: label.preferred-width + 28px;
+                    height: parent.height;
+                    border-radius: 19px;
+                    background: root.eq-preset == i ? Theme.accent : Theme.card;
+                    label := Text {
+                        text: preset;
+                        color: root.eq-preset == i ? Theme.on-accent : Theme.sub;
+                        font-size: 13px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        clicked => { root.eq-preset-pick(i); }
+                    }
+                }
+            }
+        }
+
+        // 10 колонок по 28 px; промежутки распределяет layout. В 360 dp
+        // с отступами 16 px полосы помещаются без горизонтальной прокрутки.
+        HorizontalLayout {
+            vertical-stretch: 1;
+            alignment: space-between;
+
+            for gain[i] in root.eq-gains: VerticalLayout {
+                width: 28px;
+                spacing: 4px;
+
+                EqSlider {
+                    vertical-stretch: 1;
+                    value: gain;
+                    enabled: root.eq-on;
+                    changed(value) => { root.eq-band(i, value); }
+                }
+                Text {
+                    height: 16px;
+                    text: root.band-labels[i];
+                    color: Theme.sub;
+                    font-size: 9px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Text {
+            text: root.eq-on
+                ? (root.eq-presets.length > 0
+                    ? root.eq-presets[clamp(root.eq-preset, 0, root.eq-presets.length - 1)]
+                    : "")
+                : "Эквалайзер выключен";
+            color: Theme.sub;
+            font-size: 12px;
+            horizontal-alignment: center;
+            overflow: elide;
         }
     }
 }
@@ -1489,6 +1705,12 @@ export component App inherits Window {
     // 0/1/2 — высокое/оптимальное/экономное.
     in-out property <int> quality-index: 0;
     in-out property <bool> crossfade-on: false;
+    // Эквалайзер: те же поля, что в `Config`; `eq-preset` — индекс в списке.
+    in-out property <bool> eq-on: false;
+    in-out property <int> eq-preset: 0;
+    in-out property <[string]> eq-presets;
+    in-out property <[float]> eq-gains;
+    in-out property <bool> eq-open: false;
 
     title: "Яндекс Музыка RS";
     background: Theme.bg;
@@ -1511,6 +1733,11 @@ export component App inherits Window {
     callback test-sound();
     callback quality-changed(int);
     callback crossfade-changed(bool);
+    callback eq-toggle();
+    callback eq-preset-pick(int);
+    callback eq-band(int, float);
+    callback eq-open-panel();
+    callback eq-close-panel();
 
     Rectangle {
         width: parent.width;
@@ -1567,8 +1794,13 @@ export component App inherits Window {
                     version: root.version;
                     quality: root.quality-index;
                     crossfade: root.crossfade-on;
+                    eq-on: root.eq-on;
+                    eq-preset: root.eq-preset;
+                    eq-presets: root.eq-presets;
                     quality-changed(index) => { root.quality-changed(index); }
                     crossfade-changed(on) => { root.crossfade-changed(on); }
+                    eq-toggle => { root.eq-toggle(); }
+                    eq-open-panel => { root.eq-open-panel(); }
                     logout => {
                         root.player-open = false;
                         root.logout();
@@ -1628,6 +1860,21 @@ export component App inherits Window {
                 Now.queue-open = false;
                 root.player-open = false;
             }
+        }
+
+        // Эквалайзер рисуется последним: перекрывает контент, мини-плеер и
+        // навигацию. Закрывается кнопкой «Назад» внутри панели.
+        if root.logged-in && root.eq-open: EqPanel {
+            width: parent.width;
+            height: parent.height;
+            eq-on: root.eq-on;
+            eq-preset: root.eq-preset;
+            eq-presets: root.eq-presets;
+            eq-gains: root.eq-gains;
+            eq-toggle => { root.eq-toggle(); }
+            eq-preset-pick(index) => { root.eq-preset-pick(index); }
+            eq-band(index, value) => { root.eq-band(index, value); }
+            close => { root.eq-close-panel(); }
         }
     }
 }
