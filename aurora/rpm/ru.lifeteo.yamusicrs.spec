@@ -6,7 +6,7 @@
 Name:       ru.lifeteo.yamusicrs
 Summary:    Неофициальный клиент Яндекс Музыки для ОС Аврора
 Version:    1.1.9
-Release:    41
+Release:    42
 License:    GPL-3.0-only
 URL:        https://github.com/danilvoe/yamusic-rs
 Group:      Applications/Multimedia
