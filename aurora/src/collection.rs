@@ -467,6 +467,27 @@ pub fn play(index: i32) {
     player.send(Cmd::Resume);
 }
 
+/// Шторка действий для трека из открытого плейлиста/альбома или «Мне нравится».
+pub fn menu(index: i32) {
+    let snap = ST.with(|s| {
+        let st = s.borrow();
+        let st = st.as_ref()?;
+        let start = index.max(0) as usize;
+        let track = if let Some(detail) = st.detail.as_ref() {
+            detail.tracks.as_ref()?.get(start)?.clone()
+        } else if st.segment == 1 {
+            st.liked.as_ref()?.get(start)?.clone()
+        } else {
+            return None;
+        };
+        Some((st.ui.clone(), track))
+    });
+    let Some((weak, track)) = snap else { return };
+    if let Some(ui) = weak.upgrade() {
+        crate::track_menu::open_track(&ui, track);
+    }
+}
+
 /// Вернуться от детали к списку выбранного сегмента.
 pub fn back() {
     let ctx = ST.with(|s| {

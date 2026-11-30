@@ -282,6 +282,21 @@ pub fn play_history(index: i32) {
     player.send(Cmd::Resume);
 }
 
+/// Шторка действий для трека из истории.
+pub fn menu_history(index: i32) {
+    let snap = ST.with(|s| {
+        let st = s.borrow();
+        let st = st.as_ref()?;
+        let (day, group, track) = (*st.history_pos.get(index.max(0) as usize)?)?;
+        let t = st.days.get(day)?.groups.get(group)?.tracks.get(track)?.clone();
+        Some((st.ui.clone(), t))
+    });
+    let Some((weak, track)) = snap else { return };
+    if let Some(ui) = weak.upgrade() {
+        crate::track_menu::open_track(&ui, track);
+    }
+}
+
 /// Всё, что нужно экрану профиля, из одного фонового прохода.
 struct Data {
     name: String,
@@ -442,6 +457,7 @@ fn show(ui: &App, images: &Images, seq: u64, data: Data) {
             },
             cover: Image::default(),
             explicit: false,
+            menuable: false,
         })
         .collect();
     let playlist_model = Rc::new(VecModel::from(playlist_rows));
@@ -461,6 +477,7 @@ fn show(ui: &App, images: &Images, seq: u64, data: Data) {
                     subtitle: "".into(),
                     cover: Image::default(),
                     explicit: false,
+                    menuable: false,
                 });
             }
             Some((d, g, t)) => {
@@ -474,6 +491,7 @@ fn show(ui: &App, images: &Images, seq: u64, data: Data) {
                     subtitle: source.into(),
                     cover: Image::default(),
                     explicit: track.explicit,
+                    menuable: true,
                 });
             }
         }

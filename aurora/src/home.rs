@@ -183,6 +183,22 @@ pub fn clear() {
     }
 }
 
+/// Шторка действий для трека из ленты. Карточки и заголовки её не открывают.
+pub fn menu(row: i32) {
+    let snap = ST.with(|s| {
+        let st = s.borrow();
+        let st = st.as_ref()?;
+        let action = *st.actions.get(row.max(0) as usize)?.as_ref()?;
+        let Action::Track { section, index } = action else { return None };
+        let t = st.sections.get(section)?.tracks.get(index)?.clone();
+        Some((st.ui.clone(), t))
+    });
+    let Some((weak, track)) = snap else { return };
+    if let Some(ui) = weak.upgrade() {
+        crate::track_menu::open_track(&ui, track);
+    }
+}
+
 /// Нажатие строки ленты. Заголовки и пустые строки ничего не делают.
 pub fn activate(row: i32) {
     let snap = ST.with(|s| {
@@ -196,23 +212,27 @@ pub fn activate(row: i32) {
                 Some((
                     st.player.clone(),
                     st.api.clone(),
+                    st.ui.clone(),
                     Activated::Track { title: sec.title.clone(), tracks: sec.tracks.clone(), index },
                 ))
             }
             Action::Card { section, index } => {
                 let card = st.sections.get(section)?.cards.get(index)?.clone();
-                Some((st.player.clone(), st.api.clone(), Activated::Card(card)))
+                Some((st.player.clone(), st.api.clone(), st.ui.clone(), Activated::Card(card)))
             }
         }
     });
-    let Some((player, api, activated)) = snap else { return };
+    let Some((player, api, weak, activated)) = snap else { return };
 
     match activated {
         Activated::Track { title, tracks, index } => {
             let source = Source::List { kind: ListKind::Tracks, id: "landing".into(), title };
             play_list(&player, source, tracks, index);
         }
-        Activated::Card(card) => card_action(&api, &player, &card),
+        Activated::Card(card) => {
+            let Some(ui) = weak.upgrade() else { return };
+            card_action(&api, &player, &ui, &card);
+        }
     }
 }
 
@@ -236,8 +256,8 @@ fn play_list(player: &Player, source: Source, tracks: Vec<Track>, start: usize) 
     player.send(Cmd::Resume);
 }
 
-/// Карточка блока: плейлист, альбом, исполнитель, станция или ссылка.
-fn card_action(api: &Arc<Api>, player: &Player, card: &LCard) {
+/// Карточка блока: плейлист, альбом, исполнитель, станция, ссылка или раздел.
+fn card_action(api: &Arc<Api>, player: &Player, ui: &App, card: &LCard) {
     let target = card.target.trim();
     if target.is_empty() {
         log(format!("домашний блок: у карточки «{}» нет ссылки", card.title));
@@ -332,7 +352,20 @@ fn card_action(api: &Arc<Api>, player: &Player, card: &LCard) {
         }
         return;
     }
-    // tag:, likes, history и незнакомые цели в этом срезе не открываются.
+    // «Мне нравится» и «История» с главной ведут в соответствующие вкладки.
+    match target {
+        "likes" => {
+            ui.set_tab(1);
+            crate::collection::segment(1);
+            return;
+        }
+        "history" => {
+            ui.set_tab(3);
+            return;
+        }
+        _ => {}
+    }
+    // tag:, concert: и незнакомые цели в этом срезе не открываются.
     log(format!("домашний блок: пока не поддержано ({target})"));
 }
 
@@ -467,6 +500,7 @@ fn build_feed(sections: &[Section], px: u32) -> (Vec<HomeRow>, Vec<Option<Action
             subtitle: "".into(),
             cover: Image::default(),
             explicit: false,
+            menuable: false,
         });
         actions.push(None);
 
@@ -482,6 +516,7 @@ fn build_feed(sections: &[Section], px: u32) -> (Vec<HomeRow>, Vec<Option<Action
                     subtitle: card_subtitle(card).into(),
                     cover: Image::default(),
                     explicit: card.explicit,
+                    menuable: false,
                 });
                 actions.push(Some(Action::Card { section, index }));
                 if cover_rows < COVER_ROWS {
@@ -502,6 +537,7 @@ fn build_feed(sections: &[Section], px: u32) -> (Vec<HomeRow>, Vec<Option<Action
                 subtitle: track.artists.clone().into(),
                 cover: Image::default(),
                 explicit: track.explicit,
+                menuable: true,
             });
             actions.push(Some(Action::Track { section, index }));
             if cover_rows < COVER_ROWS {

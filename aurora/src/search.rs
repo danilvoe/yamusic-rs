@@ -188,6 +188,15 @@ pub fn tracks() -> Vec<Track> {
     ST.with(|s| s.borrow().as_ref().map(|st| st.tracks.clone()).unwrap_or_default())
 }
 
+/// Шторка действий для трека из результатов поиска.
+pub fn menu(index: i32) {
+    let weak = ST.with(|s| s.borrow().as_ref().map(|st| st.ui.clone()));
+    let Some(ui) = weak.and_then(|w| w.upgrade()) else { return };
+    if let Some(t) = tracks().get(index.max(0) as usize) {
+        crate::track_menu::open_track(&ui, t.clone());
+    }
+}
+
 /// Выход из аккаунта: отменить поздние ответы и очистить экран.
 pub fn clear() {
     let weak = ST.with(|s| {

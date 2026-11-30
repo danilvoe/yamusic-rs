@@ -88,6 +88,8 @@ mod sleep;
 mod secret;
 mod sys;
 mod tone;
+mod track_menu;
+mod wave_tune;
 
 use config::log;
 use player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
@@ -417,6 +419,8 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     about::clear();
     home::clear();
     lyrics::clear();
+    wave_tune::clear();
+    track_menu::clear();
     // Таймер сна пережил бы выход и выключил чужую сессию.
     *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
     sleep::remove();
@@ -515,6 +519,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                                 home::start(&ui, api.clone(), images.clone(), home_player);
                                 artist::start(&ui, api.clone(), images.clone(), collection_player.clone());
                                 profile::start(&ui, api.clone(), images.clone(), collection_player.clone());
+                                wave_tune::start(&ui, api.clone(), images.clone(), collection_player.clone());
                                 about::start(&ui, api.clone());
                                 collection::start(&ui, api, images, collection_player);
                                 home::ensure_loaded();
@@ -572,6 +577,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
     log("aurora: media запущен");
+    // Шторка действий с треком нужна везде, где есть строки треков.
+    track_menu::start(&ui, player.clone(), IMAGES.with(|i| i.clone()));
     // Таймер сна: остаток считается в общем тике 300 мс.
     let sleep_timer = Rc::new(RefCell::new(sleep::SleepTimer::default()));
     // Режим «по времени» переживает перезапуск; истёкший файл удаляется.
@@ -611,6 +618,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         home::start(&ui, api.clone(), images.clone(), player.clone());
         artist::start(&ui, api.clone(), images.clone(), player.clone());
         profile::start(&ui, api.clone(), images.clone(), player.clone());
+        wave_tune::start(&ui, api.clone(), images.clone(), player.clone());
         about::start(&ui, api.clone());
         collection::start(&ui, api, images, player.clone());
         home::ensure_loaded();
@@ -916,6 +924,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_artist_list_retry(artist::retry_list);
     ui.on_artist_like(artist::toggle_like);
     ui.on_artist_wave(artist::play_wave);
+    ui.on_open_wave_settings(wave_tune::open);
+    ui.on_close_wave_settings(wave_tune::close);
+    ui.on_tune_wave(wave_tune::tune);
+    ui.on_wave_reset(wave_tune::reset);
+    ui.on_search_menu(search::menu);
+    ui.on_collection_menu(collection::menu);
+    ui.on_artist_menu(artist::menu);
+    ui.on_home_menu(home::menu);
+    ui.on_close_track_menu(track_menu::close);
+    ui.on_track_menu_action(|id| track_menu::action(&id));
+    ui.on_close_playlist_picker(track_menu::close_playlists);
+    ui.on_pick_playlist(track_menu::pick_playlist);
+    ui.global::<Now>().on_queue_menu(track_menu::open_queue);
     ui.on_home_activate(home::activate);
     ui.on_home_retry(home::retry);
 
@@ -928,6 +949,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         profile.on_retry(profile::retry);
         profile.on_open_playlist(profile::open_playlist);
         profile.on_play_history(profile::play_history);
+        profile.on_history_menu(profile::menu_history);
         profile.on_download_likes(profile::download_likes);
         profile.on_open_link(|url| sys::open_url(&url));
     }

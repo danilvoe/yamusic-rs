@@ -15,8 +15,11 @@ passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR"]
 # а cross монтирует только сам крейт.
 volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
 
+# x86_64 для эмулятора. Стоковый ubuntu:24.04 (GCC 13) даёт libstdc++ новее
+# эмулятора (GLIBCXX_3.4.31 против 3.4.30), поэтому свой образ на 22.04.
 [target.x86_64-unknown-linux-gnu]
-image = "ubuntu:24.04"
-pre-build = [
-    "apt-get update && apt-get install -y --no-install-recommends build-essential clang pkg-config",
-]
+dockerfile = "./Dockerfile.x86_64"
+
+[target.x86_64-unknown-linux-gnu.env]
+passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR"]
+volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]

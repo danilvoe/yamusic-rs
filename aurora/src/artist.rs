@@ -956,6 +956,20 @@ pub fn play_all() {
     }
 }
 
+/// Шторка действий для трека из популярных или полного списка.
+pub fn menu(index: i32) {
+    let snap = ST.with(|s| {
+        let st = s.borrow();
+        let st = st.as_ref()?;
+        let list = if st.view == 1 { &st.all_tracks } else { &st.popular };
+        Some((st.ui.clone(), list.get(index.max(0) as usize)?.clone()))
+    });
+    let Some((weak, track)) = snap else { return };
+    if let Some(ui) = weak.upgrade() {
+        crate::track_menu::open_track(&ui, track);
+    }
+}
+
 /// Играть популярный трек с указанного индекса.
 pub fn play_track(index: i32) {
     let ctx = ST.with(|s| {

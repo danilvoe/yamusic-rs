@@ -44,6 +44,29 @@ export struct HomeRow {
     subtitle: string,
     cover: image,
     explicit: bool,
+    // Строка трека: у неё есть шторка действий.
+    menuable: bool,
+}
+
+/// Вариант настройки «Моей волны»: занятие, разнообразие, настроение, язык.
+export struct WaveOption {
+    name: string,
+    image: image,
+    selected: bool,
+}
+
+/// Группа настроек «Моей волны» с вариантами от сервера.
+export struct WaveGroup {
+    name: string,
+    options: [WaveOption],
+}
+
+/// Плейлист в выборе «В плейлист»: галочка — трек уже внутри.
+export struct PlaylistRow {
+    title: string,
+    subtitle: string,
+    cover: image,
+    has: bool,
 }
 
 /// Скачивание в офлайн-кэш: прогресс виден в профиле.
@@ -73,6 +96,7 @@ export global Profile {
     callback retry();
     callback open-playlist(int);
     callback play-history(int);
+    callback history-menu(int);
     callback download-likes();
     callback open-link(string);
 }
@@ -138,6 +162,7 @@ export global Now {
     in-out property <image> mood-blob;
 
     callback play-pause();
+    callback queue-menu(int);
     callback next();
     callback prev();
     callback like();
@@ -203,6 +228,7 @@ component Card inherits Rectangle {
 component HomeFeedRow inherits Rectangle {
     in property <HomeRow> item;
     callback activate();
+    callback menu();
 
     height: 64px;
     background: row-ta.pressed && !root.item.heading ? Theme.pressed : transparent;
@@ -244,7 +270,7 @@ component HomeFeedRow inherits Rectangle {
     if !root.item.heading: Text {
         x: 60px;
         y: 7px;
-        width: max(0px, root.width - 94px);
+        width: max(0px, root.width - 94px - (root.item.menuable ? 40px : 0px));
         height: 24px;
         text: root.item.title;
         color: Theme.text;
@@ -256,7 +282,7 @@ component HomeFeedRow inherits Rectangle {
     if !root.item.heading: Text {
         x: 60px;
         y: 31px;
-        width: max(0px, root.width - 94px);
+        width: max(0px, root.width - 94px - (root.item.menuable ? 40px : 0px));
         height: 22px;
         text: root.item.subtitle;
         color: Theme.sub;
@@ -265,7 +291,7 @@ component HomeFeedRow inherits Rectangle {
         overflow: elide;
     }
     if !root.item.heading && root.item.explicit: Rectangle {
-        x: root.width - 34px;
+        x: root.width - 34px - (root.item.menuable ? 40px : 0px);
         y: 23px;
         width: 26px;
         height: 18px;
@@ -285,6 +311,25 @@ component HomeFeedRow inherits Rectangle {
         enabled: !root.item.heading;
         clicked => { root.activate(); }
     }
+    // Кнопка объявлена после строки: она выше по z-порядку и получает тап.
+    if !root.item.heading && root.item.menuable: Rectangle {
+        x: root.width - 44px;
+        y: 8px;
+        width: 40px;
+        height: 48px;
+        border-radius: 12px;
+        background: menu-ta.pressed ? Theme.pressed : transparent;
+        Text {
+            text: "⋯";
+            color: Theme.sub;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        menu-ta := TouchArea {
+            clicked => { root.menu(); }
+        }
+    }
 }
 
 component HomePage inherits Rectangle {
@@ -292,7 +337,9 @@ component HomePage inherits Rectangle {
     in property <bool> loading: false;
     in property <string> error: "";
     callback play-wave();
+    callback open-wave-settings();
     callback activate(int);
+    callback menu(int);
     callback retry();
 
     VerticalLayout {
@@ -328,6 +375,31 @@ component HomePage inherits Rectangle {
             enabled: !Now.wave-starting;
             blob: Now.mood-blob;
             clicked => { root.play-wave(); }
+        }
+        // «Настроить волну»: занятие, разнообразие, настроение и язык.
+        Rectangle {
+            height: 40px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: 178px;
+                height: 40px;
+                border-radius: 20px;
+                background: wave-tune-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "Настроить волну";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                wave-tune-ta := TouchArea {
+                    clicked => { root.open-wave-settings(); }
+                }
+            }
         }
         Text {
             visible: root.loading || root.error != "" || root.rows.length == 0;
@@ -366,6 +438,7 @@ component HomePage inherits Rectangle {
                 y: i * 64px;
                 item: row;
                 activate => { root.activate(i); }
+                menu => { root.menu(i); }
             }
         }
     }
@@ -403,7 +476,10 @@ component TrackRow inherits Rectangle {
     in property <Row> item;
     // «О треке»: участники записи — без пустых квадратов обложек.
     in property <bool> show-cover: true;
+    // Строка трека: справа появляется «⋯» со шторкой действий.
+    in property <bool> menuable: false;
     callback clicked();
+    callback menu();
 
     height: 64px;
     background: row-ta.pressed ? Theme.pressed : transparent;
@@ -434,7 +510,7 @@ component TrackRow inherits Rectangle {
     Text {
         x: root.show-cover ? 60px : 0px;
         y: 9px;
-        width: max(0px, root.width - (root.show-cover ? 94px : 34px));
+        width: max(0px, root.width - (root.show-cover ? 94px : 34px) - (root.menuable ? 40px : 0px));
         height: 24px;
         text: root.item.title;
         color: Theme.text;
@@ -446,7 +522,7 @@ component TrackRow inherits Rectangle {
     Text {
         x: root.show-cover ? 60px : 0px;
         y: 33px;
-        width: max(0px, root.width - (root.show-cover ? 94px : 34px));
+        width: max(0px, root.width - (root.show-cover ? 94px : 34px) - (root.menuable ? 40px : 0px));
         height: 22px;
         text: root.item.subtitle;
         color: Theme.sub;
@@ -455,7 +531,7 @@ component TrackRow inherits Rectangle {
         overflow: elide;
     }
     if root.item.explicit: Rectangle {
-        x: root.width - 34px;
+        x: root.width - 34px - (root.menuable ? 40px : 0px);
         y: 23px;
         width: 26px;
         height: 18px;
@@ -474,6 +550,25 @@ component TrackRow inherits Rectangle {
         height: parent.height;
         clicked => { root.clicked(); }
     }
+    // Кнопка объявлена после строки: она выше по z-порядку и получает тап.
+    if root.menuable: Rectangle {
+        x: root.width - 44px;
+        y: 8px;
+        width: 40px;
+        height: 48px;
+        border-radius: 12px;
+        background: menu-ta.pressed ? Theme.pressed : transparent;
+        Text {
+            text: "⋯";
+            color: Theme.sub;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        menu-ta := TouchArea {
+            clicked => { root.menu(); }
+        }
+    }
 }
 
 component CollectionPage inherits Rectangle {
@@ -487,6 +582,7 @@ component CollectionPage inherits Rectangle {
     callback select(int);
     callback open(int);
     callback play(int);
+    callback menu(int);
     callback back();
     callback retry();
     callback download();
@@ -629,6 +725,9 @@ component CollectionPage inherits Rectangle {
                 width: parent.width;
                 y: i * 64px;
                 item: row;
+                // Действия есть только у треков: деталь списка и «Мне нравится».
+                menuable: root.detail-open || root.segment == 1;
+                menu => { root.menu(i); }
                 clicked => {
                     if root.detail-open || root.segment == 1 {
                         root.play(i);
@@ -651,6 +750,7 @@ component SearchPage inherits Rectangle {
     in property <string> error;
     callback submit(string);
     callback play(int);
+    callback menu(int);
 
     VerticalLayout {
         padding-left: 18px;
@@ -737,6 +837,8 @@ component SearchPage inherits Rectangle {
                 width: parent.width;
                 y: i * 64px;
                 item: row;
+                menuable: true;
+                menu => { root.menu(i); }
                 clicked => { root.play(i); }
             }
         }
@@ -1112,6 +1214,7 @@ component ProfilePage inherits Rectangle {
                 for row[i] in Profile.history: HomeFeedRow {
                     item: row;
                     activate => { Profile.play-history(i); }
+                    menu => { Profile.history-menu(i); }
                 }
 
                 SettingsHeading { label: "Качество звука"; }
@@ -1413,6 +1516,193 @@ component EqPanel inherits Rectangle {
             font-size: 12px;
             horizontal-alignment: center;
             overflow: elide;
+        }
+    }
+}
+
+/// Вариант настройки волны: чип с круглой картинкой и названием.
+component WaveChip inherits Rectangle {
+    in property <WaveOption> option;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 20px;
+    background: root.option.selected
+        ? Theme.accent
+        : (chip-ta.pressed ? Theme.pressed : Theme.card);
+
+    HorizontalLayout {
+        padding-left: root.option.image.width > 0 ? 6px : 14px;
+        padding-right: 12px;
+        spacing: 8px;
+        if root.option.image.width > 0: Rectangle {
+            y: 8px;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.cover;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.option.image;
+                image-fit: cover;
+            }
+        }
+        Text {
+            text: root.option.name;
+            color: root.option.selected ? Theme.on-accent : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    chip-ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Полноэкранная панель настроек «Моей волны»: варианты по две штуки в ряд,
+/// выбор сразу перезапускает волну. Отдельного окна нет, как у `EqPanel`.
+component WaveSettingsPanel inherits Rectangle {
+    in property <bool> loading: false;
+    in property <string> error: "";
+    in property <[WaveGroup]> groups;
+    callback close();
+    callback tune(int, int);
+    callback reset();
+
+    property <length> pad: 16px;
+    property <length> cell: (self.width - 2 * self.pad - 8px) / 2;
+
+    background: Theme.bg;
+
+    // Слой непрозрачный: пустые тапы не должны попадать на главную под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: root.pad;
+        padding-right: root.pad;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: close-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close-ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: "Моя волна";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: "Выбор сразу перезапускает волну. «Любое» — без ограничения.";
+            color: Theme.sub;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        if root.loading: Text {
+            text: "Загружаем настройки…";
+            color: Theme.sub;
+            font-size: 13px;
+        }
+        if !root.loading && root.error != "": Text {
+            text: root.error;
+            color: #ff8a80;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        if !root.loading && root.error == "": Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height;
+
+            body := VerticalLayout {
+                // Ширина панели, а не Flickable: иначе высота контента и
+                // ширина ссылаются друг на друга (binding loop).
+                width: root.width - 2 * root.pad;
+                spacing: 14px;
+
+                for group[g] in root.groups: Rectangle {
+                    width: parent.width;
+                    // Половинка — float: `ceil`/`floor` дают ровные два столбца.
+                    height: 24px + ceil(group.options.length * 0.5) * 46px;
+                    background: transparent;
+
+                    Text {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: 20px;
+                        text: group.name;
+                        color: Theme.sub;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    for option[o] in group.options: WaveChip {
+                        x: mod(o, 2) * (root.cell + 8px);
+                        y: 24px + floor(o * 0.5) * 46px;
+                        width: root.cell;
+                        option: option;
+                        clicked => { root.tune(g, o); }
+                    }
+                }
+            }
+        }
+
+        if !root.loading && root.error == "": Rectangle {
+            height: 44px;
+            border-radius: 22px;
+            background: reset-ta.pressed ? Theme.pressed : Theme.card;
+            Text {
+                text: "Сбросить настройки";
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            reset-ta := TouchArea {
+                clicked => { root.reset(); }
+            }
         }
     }
 }
@@ -2029,6 +2319,8 @@ component PlayerOverlay inherits Rectangle {
                     width: parent.width;
                     y: i * 64px;
                     item: row;
+                    menuable: true;
+                    menu => { Now.queue-menu(i); }
                     clicked => { Now.jump(i); }
                 }
             }
@@ -2499,6 +2791,7 @@ component ArtistPage inherits Rectangle {
     callback retry-list();
     callback like();
     callback wave();
+    callback menu(int);
 
     background: Theme.bg;
 
@@ -2710,6 +3003,8 @@ component ArtistPage inherits Rectangle {
                 }
                 for row[i] in root.tracks: TrackRow {
                     item: row;
+                    menuable: true;
+                    menu => { root.menu(i); }
                     clicked => { root.play-track(i); }
                 }
 
@@ -2804,6 +3099,292 @@ component ArtistPage inherits Rectangle {
     }
 }
 
+/// Пункт шторки действий: вся строка — одна кнопка.
+component MenuAction inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 48px;
+    border-radius: 12px;
+    background: action-ta.pressed ? Theme.pressed : transparent;
+
+    Text {
+        x: 12px;
+        width: max(0px, parent.width - 24px);
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 15px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    action-ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Шторка действий с треком поверх страниц и полноэкранного плеера.
+/// Отдельного окна нет: затемнение и карточка живут внутри `App`.
+component TrackMenuSheet inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <bool> liked: false;
+    in property <bool> has-artist: false;
+    in property <bool> has-album: false;
+    callback close();
+    callback action(string);
+
+    // Затемнение ловит тап мимо карточки и не пропускает его к списку.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000aa;
+    }
+    backdrop-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        x: 12px;
+        width: parent.width - 24px;
+        y: parent.height - self.height - 12px;
+        height: body.preferred-height;
+        border-radius: 20px;
+        background: Theme.card2;
+
+        body := VerticalLayout {
+            width: parent.width;
+            padding: 12px;
+            spacing: 2px;
+
+            Text {
+                x: 0;
+                width: parent.width;
+                height: 26px;
+                text: root.title;
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.subtitle != "": Text {
+                x: 0;
+                width: parent.width;
+                height: 20px;
+                text: root.subtitle;
+                color: Theme.sub;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                height: 8px;
+                background: transparent;
+            }
+            MenuAction {
+                label: root.liked ? "Убрать из «Мне нравится»" : "Нравится";
+                clicked => { root.action("like"); }
+            }
+            MenuAction {
+                label: "В плейлист";
+                clicked => { root.action("playlist"); }
+            }
+            MenuAction {
+                label: "Играть следующим";
+                clicked => { root.action("next"); }
+            }
+            MenuAction {
+                label: "В конец очереди";
+                clicked => { root.action("last"); }
+            }
+            MenuAction {
+                label: "Скачать";
+                clicked => { root.action("download"); }
+            }
+            if root.has-artist: MenuAction {
+                label: "К исполнителю";
+                clicked => { root.action("artist"); }
+            }
+            if root.has-album: MenuAction {
+                label: "К альбому";
+                clicked => { root.action("album"); }
+            }
+        }
+    }
+}
+
+/// Строка выбора плейлиста: обложка, название и галочка «уже добавлен».
+component PlaylistPickRow inherits Rectangle {
+    in property <PlaylistRow> item;
+    callback clicked();
+
+    height: 64px;
+    background: row-ta.pressed ? Theme.pressed : transparent;
+
+    Rectangle {
+        x: 0;
+        y: 8px;
+        width: 48px;
+        height: 48px;
+        border-radius: 8px;
+        background: Theme.cover;
+        clip: true;
+        Text {
+            text: "♪";
+            color: Theme.muted;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.cover;
+            image-fit: cover;
+        }
+    }
+    Text {
+        x: 60px;
+        y: 9px;
+        width: max(0px, root.width - 104px);
+        height: 24px;
+        text: root.item.title;
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 60px;
+        y: 33px;
+        width: max(0px, root.width - 104px);
+        height: 22px;
+        text: root.item.subtitle;
+        color: Theme.sub;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.item.has: Text {
+        x: root.width - 40px;
+        y: 8px;
+        width: 32px;
+        height: 48px;
+        text: "✓";
+        color: Theme.accent;
+        font-size: 20px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    row-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Полноэкранный выбор плейлиста для трека из шторки действий.
+component PlaylistPickerSheet inherits Rectangle {
+    in property <string> title: "";
+    in property <bool> loading: false;
+    in property <string> error: "";
+    in property <[PlaylistRow]> rows;
+    callback close();
+    callback pick(int);
+
+    background: Theme.bg;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: close-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close-ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: "В плейлист";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.title != "": Text {
+            text: "Трек: " + root.title;
+            color: Theme.sub;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if root.loading: Text {
+            text: "Загружаем плейлисты…";
+            color: Theme.sub;
+            font-size: 13px;
+        }
+        if !root.loading && root.error != "": Text {
+            text: root.error;
+            color: #ff8a80;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if !root.loading && root.error == "" && root.rows.length == 0: Text {
+            text: "Своих плейлистов пока нет";
+            color: Theme.sub;
+            font-size: 13px;
+        }
+        if !root.loading && root.error == "": Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, root.rows.length * 64px);
+            for row[i] in root.rows: PlaylistPickRow {
+                width: parent.width;
+                y: i * 64px;
+                item: row;
+                clicked => { root.pick(i); }
+            }
+        }
+    }
+}
+
 export component App inherits Window {
     in-out property <int> tab: 0;
     in-out property <bool> logged-in: false;
@@ -2836,6 +3417,24 @@ export component App inherits Window {
     in-out property <[string]> eq-presets;
     in-out property <[float]> eq-gains;
     in-out property <bool> eq-open: false;
+    // Настройки «Моей волны»: панель поверх страниц.
+    in-out property <bool> wave-open: false;
+    in-out property <bool> wave-loading: false;
+    in-out property <string> wave-error: "";
+    in-out property <[WaveGroup]> wave-groups;
+    // Шторка действий с треком.
+    in-out property <bool> track-menu-open: false;
+    in-out property <string> track-menu-title: "";
+    in-out property <string> track-menu-subtitle: "";
+    in-out property <bool> track-menu-liked: false;
+    in-out property <bool> track-menu-has-artist: false;
+    in-out property <bool> track-menu-has-album: false;
+    // Выбор плейлиста для трека из шторки.
+    in-out property <bool> playlist-picker-open: false;
+    in-out property <bool> playlist-picker-loading: false;
+    in-out property <string> playlist-picker-error: "";
+    in-out property <string> playlist-picker-title: "";
+    in-out property <[PlaylistRow]> playlist-picker-rows;
     // Страница исполнителя: отдельный полноэкранный слой.
     in-out property <bool> artist-open: false;
     in-out property <bool> artist-loading: false;
@@ -2880,6 +3479,18 @@ export component App inherits Window {
     callback eq-band(int, float);
     callback eq-open-panel();
     callback eq-close-panel();
+    callback open-wave-settings();
+    callback close-wave-settings();
+    callback tune-wave(int, int);
+    callback wave-reset();
+    callback search-menu(int);
+    callback collection-menu(int);
+    callback artist-menu(int);
+    callback home-menu(int);
+    callback close-track-menu();
+    callback track-menu-action(string);
+    callback close-playlist-picker();
+    callback pick-playlist(int);
     callback artist-back();
     callback artist-view-back();
     callback artist-play-all();
@@ -2919,7 +3530,9 @@ export component App inherits Window {
                     loading: root.home-loading;
                     error: root.home-error;
                     play-wave => { root.play-wave(); }
+                    open-wave-settings => { root.open-wave-settings(); }
                     activate(index) => { root.home-activate(index); }
+                    menu(index) => { root.home-menu(index); }
                     retry => { root.home-retry(); }
                 }
                 if root.logged-in && root.tab == 1: CollectionPage {
@@ -2933,6 +3546,7 @@ export component App inherits Window {
                     select(index) => { root.collection-select(index); }
                     open(index) => { root.collection-open(index); }
                     play(index) => { root.collection-play(index); }
+                    menu(index) => { root.collection-menu(index); }
                     back => { root.collection-back(); }
                     retry => { root.collection-retry(); }
                     download => { root.collection-download(); }
@@ -2945,6 +3559,7 @@ export component App inherits Window {
                     error: root.search-error;
                     submit(text) => { root.search-submit(text); }
                     play(index) => { root.play-result(index); }
+                    menu(index) => { root.search-menu(index); }
                 }
                 if root.logged-in && root.tab == 3: ProfilePage {
                     version: root.version;
@@ -3043,6 +3658,18 @@ export component App inherits Window {
             close => { root.eq-close-panel(); }
         }
 
+        // Настройки «Моей волны»: перекрывают контент, мини-плеер и навигацию.
+        if root.logged-in && root.wave-open: WaveSettingsPanel {
+            width: parent.width;
+            height: parent.height;
+            loading: root.wave-loading;
+            error: root.wave-error;
+            groups: root.wave-groups;
+            close => { root.close-wave-settings(); }
+            tune(group, option) => { root.tune-wave(group, option); }
+            reset => { root.wave-reset(); }
+        }
+
         // Страница исполнителя — самый верхний слой: перекрывает контент,
         // мини-плеер, полноэкранный плеер и эквалайзер.
         if root.logged-in && root.artist-open: ArtistPage {
@@ -3072,6 +3699,32 @@ export component App inherits Window {
             retry-list => { root.artist-list-retry(); }
             like => { root.artist-like(); }
             wave => { root.artist-wave(); }
+            menu(index) => { root.artist-menu(index); }
+        }
+
+        // Шторка действий с треком: выше страницы артиста, ниже тоста.
+        if root.logged-in && root.track-menu-open: TrackMenuSheet {
+            width: parent.width;
+            height: parent.height;
+            title: root.track-menu-title;
+            subtitle: root.track-menu-subtitle;
+            liked: root.track-menu-liked;
+            has-artist: root.track-menu-has-artist;
+            has-album: root.track-menu-has-album;
+            close => { root.close-track-menu(); }
+            action(id) => { root.track-menu-action(id); }
+        }
+
+        // Выбор плейлиста: следующий слой после шторки действий.
+        if root.logged-in && root.playlist-picker-open: PlaylistPickerSheet {
+            width: parent.width;
+            height: parent.height;
+            title: root.playlist-picker-title;
+            loading: root.playlist-picker-loading;
+            error: root.playlist-picker-error;
+            rows: root.playlist-picker-rows;
+            close => { root.close-playlist-picker(); }
+            pick(index) => { root.pick-playlist(index); }
         }
 
         // Короткое сообщение поверх всего: итог скачивания, ошибки действий.
