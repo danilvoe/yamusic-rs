@@ -46,6 +46,38 @@ export struct HomeRow {
     explicit: bool,
 }
 
+/// Скачивание в «Музыку»: прогресс виден в профиле.
+export global Downloads {
+    in-out property <bool> busy: false;
+    in-out property <string> status: "";
+}
+
+/// Короткое сообщение внизу экрана: итог скачивания, ошибки действий.
+export global Toast {
+    in-out property <bool> visible: false;
+    in-out property <string> text: "";
+}
+
+/// Профиль: аккаунт, подписка, свои плейлисты и история.
+export global Profile {
+    in-out property <string> name: "";
+    in-out property <string> login: "";
+    in-out property <image> avatar;
+    in-out property <string> subscription: "";
+    in-out property <string> subscription-detail: "";
+    in-out property <[HomeRow]> playlists;
+    in-out property <[HomeRow]> history;
+    in-out property <bool> loading: false;
+    in-out property <string> error: "";
+
+    callback retry();
+    callback open-playlist(int);
+    callback play-history(int);
+    callback download-likes();
+    callback open-link(string);
+}
+
+
 export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
@@ -91,12 +123,26 @@ export global Now {
     // `Shared.upcoming`; здесь только показ и выбор.
     in-out property <bool> queue-open: false;
     in-out property <[Row]> queue-rows;
+    // «О треке»: участники записи и альбом текущего трека.
+    in-out property <bool> about-open: false;
+    in-out property <bool> about-loading: false;
+    in-out property <string> about-error: "";
+    in-out property <string> about-title: "";
+    in-out property <string> about-artists: "";
+    in-out property <string> about-album: "";
+    in-out property <[Row]> about-rows;
+    // Настроение трека: три цвета для мягкой подложки плеера и волны.
+    in-out property <color> mood-color-1: #00000000;
+    in-out property <color> mood-color-2: #00000000;
+    in-out property <color> mood-color-3: #00000000;
+    in-out property <image> mood-blob;
 
     callback play-pause();
     callback next();
     callback prev();
     callback like();
     callback share();
+    callback download();
     callback seek(float);
     callback seek-lyric(int);
     callback toggle-repeat();
@@ -106,17 +152,31 @@ export global Now {
     callback set-quality(int);
     callback start-timer(int, bool);
     callback stop-timer();
+    callback open-about();
+    callback close-about();
+    callback retry-about();
 }
 
 component Card inherits Rectangle {
     in property <string> heading;
     in property <string> text;
     in property <bool> enabled: true;
+    // Размытая подложка «Моей волны» из настроения трека.
+    in property <image> blob;
     callback clicked();
     height: 92px;
     border-radius: 18px;
     background: card-ta.pressed ? Theme.card2 : Theme.card;
+    clip: true;
 
+    Image {
+        x: parent.width - 150px;
+        y: -10px;
+        width: 170px;
+        height: 120px;
+        source: root.blob;
+        opacity: 0.7;
+    }
     VerticalLayout {
         padding: 16px;
         spacing: 6px;
@@ -266,6 +326,7 @@ component HomePage inherits Rectangle {
                 ? Now.source + " · " + Now.title
                 : "Поток рекомендаций Яндекса. Нажмите, чтобы включить.";
             enabled: !Now.wave-starting;
+            blob: Now.mood-blob;
             clicked => { root.play-wave(); }
         }
         Text {
@@ -340,12 +401,14 @@ component SegmentButton inherits Rectangle {
 
 component TrackRow inherits Rectangle {
     in property <Row> item;
+    // «О треке»: участники записи — без пустых квадратов обложек.
+    in property <bool> show-cover: true;
     callback clicked();
 
     height: 64px;
     background: row-ta.pressed ? Theme.pressed : transparent;
 
-    Rectangle {
+    if root.show-cover: Rectangle {
         x: 0;
         y: 8px;
         width: 48px;
@@ -369,9 +432,9 @@ component TrackRow inherits Rectangle {
         }
     }
     Text {
-        x: 60px;
+        x: root.show-cover ? 60px : 0px;
         y: 9px;
-        width: max(0px, root.width - 94px);
+        width: max(0px, root.width - (root.show-cover ? 94px : 34px));
         height: 24px;
         text: root.item.title;
         color: Theme.text;
@@ -381,9 +444,9 @@ component TrackRow inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: 60px;
+        x: root.show-cover ? 60px : 0px;
         y: 33px;
-        width: max(0px, root.width - 94px);
+        width: max(0px, root.width - (root.show-cover ? 94px : 34px));
         height: 22px;
         text: root.item.subtitle;
         color: Theme.sub;
@@ -426,6 +489,7 @@ component CollectionPage inherits Rectangle {
     callback play(int);
     callback back();
     callback retry();
+    callback download();
 
     VerticalLayout {
         padding-left: 18px;
@@ -459,7 +523,7 @@ component CollectionPage inherits Rectangle {
             }
             Text {
                 x: root.detail-open ? 100px : 0px;
-                width: root.detail-open ? max(0px, parent.width - 100px) : parent.width;
+                width: root.detail-open ? max(0px, parent.width - 196px) : parent.width;
                 height: parent.height;
                 text: root.detail-open ? (root.title == "" ? (root.segment == 2 ? "Альбом" : "Плейлист") : root.title) : "Коллекция";
                 color: Theme.text;
@@ -467,6 +531,25 @@ component CollectionPage inherits Rectangle {
                 font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if root.detail-open: Rectangle {
+                x: parent.width - 92px;
+                y: 2px;
+                width: 92px;
+                height: 38px;
+                border-radius: 19px;
+                background: collection-save-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "⇩ Скачать";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                collection-save-ta := TouchArea {
+                    clicked => { root.download(); }
+                }
             }
         }
 
@@ -844,6 +927,31 @@ component ProfileButton inherits Rectangle {
     }
 }
 
+/// Маленькая кнопка «Все» рядом с заголовком раздела.
+component SectionMore inherits Rectangle {
+    in property <string> label: "Все";
+    callback clicked();
+
+    height: 30px;
+    width: 64px;
+    border-radius: 15px;
+    background: more-ta.pressed ? Theme.pressed : Theme.card2;
+
+    Text {
+        text: root.label;
+        color: Theme.sub;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    more-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
 component ProfilePage inherits Rectangle {
     in property <string> version;
     // 0 — высокое, 1 — оптимальное, 2 — экономное.
@@ -885,9 +993,128 @@ component ProfilePage inherits Rectangle {
                 width: parent.viewport-width;
                 spacing: 12px;
 
-                Card {
-                    heading: "Вы вошли в аккаунт";
-                    text: "Токен сохранён в конфигурации приложения. Вход и продление сессии работают по коду устройства.";
+                // Аккаунт: имя, логин, аватар и состояние подписки. Подпиской
+                // здесь только любуемся — управление остаётся на сайте Яндекса.
+                Rectangle {
+                    height: 84px;
+                    border-radius: 18px;
+                    background: Theme.card;
+
+                    Rectangle {
+                        x: 12px;
+                        y: 10px;
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 32px;
+                        background: Theme.cover;
+                        clip: true;
+
+                        Text {
+                            text: "♪";
+                            color: Theme.muted;
+                            font-size: 26px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: Profile.avatar;
+                            image-fit: cover;
+                        }
+                    }
+                    Text {
+                        x: 88px;
+                        y: 9px;
+                        width: max(0px, parent.width - 100px);
+                        height: 26px;
+                        text: Profile.name != "" ? Profile.name : (Profile.login != "" ? Profile.login : "Аккаунт");
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 88px;
+                        y: 34px;
+                        width: max(0px, parent.width - 100px);
+                        height: 20px;
+                        text: Profile.login;
+                        color: Theme.sub;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 88px;
+                        y: 55px;
+                        width: max(0px, parent.width - 100px);
+                        height: 20px;
+                        text: Profile.subscription;
+                        color: Profile.subscription != "" && Profile.subscription != "Яндекс Плюс не подключён" ? Theme.accent : Theme.sub;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if Profile.subscription-detail != "": Text {
+                    text: Profile.subscription-detail;
+                    color: Theme.sub;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if Profile.loading: Text {
+                    text: "Загружаем профиль…";
+                    color: Theme.sub;
+                    font-size: 13px;
+                }
+                if Profile.error != "": Text {
+                    text: Profile.error;
+                    color: #ff8a80;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if Profile.error != "": Rectangle {
+                    width: 140px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: profile-retry-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "Повторить";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    profile-retry-ta := TouchArea {
+                        clicked => { Profile.retry(); }
+                    }
+                }
+
+                SettingsHeading { label: "Мои плейлисты"; }
+                if !Profile.loading && Profile.error == "" && Profile.playlists.length == 0: Text {
+                    text: "Своих плейлистов пока нет";
+                    color: Theme.sub;
+                    font-size: 12px;
+                }
+                for row[i] in Profile.playlists: HomeFeedRow {
+                    item: row;
+                    activate => { Profile.open-playlist(i); }
+                }
+
+                SettingsHeading { label: "История"; }
+                if !Profile.loading && Profile.error == "" && Profile.history.length == 0: Text {
+                    text: "История прослушиваний пуста";
+                    color: Theme.sub;
+                    font-size: 12px;
+                }
+                for row[i] in Profile.history: HomeFeedRow {
+                    item: row;
+                    activate => { Profile.play-history(i); }
                 }
 
                 SettingsHeading { label: "Качество звука"; }
@@ -943,6 +1170,20 @@ component ProfilePage inherits Rectangle {
                     overflow: elide;
                 }
 
+                SettingsHeading { label: "Скачивание в «Музыку»"; }
+                Text {
+                    text: Downloads.status != ""
+                        ? Downloads.status
+                        : "Файлы сохраняются в ~/Music/Яндекс Музыка.";
+                    color: Downloads.busy ? Theme.accent : Theme.sub;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                ProfileButton {
+                    label: Downloads.busy ? "Скачивание идёт…" : "Скачать «Мне нравится»";
+                    clicked => { Profile.download-likes(); }
+                }
+
                 ProfileButton {
                     label: "Выйти из аккаунта";
                     clicked => { root.logout(); }
@@ -955,6 +1196,22 @@ component ProfilePage inherits Rectangle {
                     text: "Версия " + root.version;
                     color: Theme.sub;
                     font-size: 12px;
+                }
+
+                SettingsHeading { label: "О приложении"; }
+                Text {
+                    text: "Проект основан на https://github.com/SpolzerMod/yamusic-rs. По вопросам функционирования приложения под ОС Аврора пишите issue в репозиторий https://github.com/danilvoe/yamusic-rs.";
+                    color: Theme.sub;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                ProfileButton {
+                    label: "Исходный проект";
+                    clicked => { Profile.open-link("https://github.com/SpolzerMod/yamusic-rs"); }
+                }
+                ProfileButton {
+                    label: "Сообщить о проблеме";
+                    clicked => { Profile.open-link("https://github.com/danilvoe/yamusic-rs/issues"); }
                 }
                 Text {
                     text: "Неофициальный клиент. Не связан с ООО «Яндекс».";
@@ -1360,6 +1617,14 @@ component PlayerOverlay inherits Rectangle {
         height: parent.height;
     }
 
+    // Настроение трека: мягкая цветная подложка под обложкой и управлением.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(160deg, Now.mood-color-1 0%, Now.mood-color-2 55%, Now.mood-color-3 100%);
+        opacity: 0.28;
+    }
+
     // Квадрат обложки: на 360×800 это 288 px, на большом экране — до 420 px.
     property <length> cover-size: min(root.width - 48px, max(140px, root.height * 0.36), 420px);
     // Смещение текста песни: у активной строки сюда пишется её позиция,
@@ -1398,7 +1663,9 @@ component PlayerOverlay inherits Rectangle {
                     clicked => {
                         // «Назад» закрывает верхнюю панель: полноэкранный
                         // плеер остаётся открытым.
-                        if Now.lyrics-open {
+                        if Now.about-open {
+                            Now.close-about();
+                        } else if Now.lyrics-open {
                             Now.lyrics-open = false;
                         } else if Now.timer-open {
                             Now.timer-open = false;
@@ -1420,6 +1687,24 @@ component PlayerOverlay inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            Rectangle {
+                x: parent.width - 44px;
+                y: 2px;
+                width: 44px;
+                height: 40px;
+                border-radius: 20px;
+                background: save-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "⇩";
+                    color: Theme.text;
+                    font-size: 20px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                save-ta := TouchArea {
+                    clicked => { Now.download(); }
+                }
             }
         }
 
@@ -1636,25 +1921,32 @@ component PlayerOverlay inherits Rectangle {
             }
         }
 
-        // Второй ряд: текст песни и таймер сна.
+        // Второй ряд: текст песни, таймер сна и участники записи.
         HorizontalLayout {
             height: 52px;
             alignment: center;
-            spacing: 24px;
+            spacing: 14px;
 
             ToggleButton {
-                width: 110px;
+                width: 92px;
                 icon: "≡";
                 label: "Текст";
                 active: Now.lyrics-open;
                 clicked => { Now.lyrics-open = true; }
             }
             ToggleButton {
-                width: 110px;
+                width: 92px;
                 icon: "◷";
                 label: Now.timer-on ? Now.timer-left : "Таймер";
                 active: Now.timer-on;
                 clicked => { Now.timer-open = true; }
+            }
+            ToggleButton {
+                width: 92px;
+                icon: "ⓘ";
+                label: "О треке";
+                active: Now.about-open;
+                clicked => { Now.open-about(); }
             }
         }
     }
@@ -2050,6 +2342,130 @@ component PlayerOverlay inherits Rectangle {
             }
         }
     }
+
+    // «О треке»: альбом, год и участники записи поверх остальных панелей.
+    if Now.about-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.bg;
+        clip: true;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+        }
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: Chrome.top-inset + 8px;
+            padding-bottom: 16px;
+            spacing: 10px;
+
+            Rectangle {
+                height: 44px;
+                background: transparent;
+
+                Rectangle {
+                    x: 0;
+                    y: 2px;
+                    width: 96px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: about-back-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "‹  Назад";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    about-back-ta := TouchArea {
+                        clicked => { Now.close-about(); }
+                    }
+                }
+                Text {
+                    x: 104px;
+                    width: parent.width - 104px;
+                    height: parent.height;
+                    text: "О треке";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: Now.about-title;
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: elide;
+            }
+            if Now.about-artists != "": Text {
+                text: Now.about-artists;
+                color: Theme.sub;
+                font-size: 13px;
+                overflow: elide;
+            }
+            if Now.about-album != "": Text {
+                text: Now.about-album;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+
+            if Now.about-loading: Text {
+                text: "Загружаем участников записи…";
+                color: Theme.sub;
+                font-size: 13px;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+            }
+            if !Now.about-loading && Now.about-error != "": Text {
+                text: Now.about-error;
+                color: #ff8a80;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if !Now.about-loading && Now.about-error != "": Rectangle {
+                width: 140px;
+                height: 38px;
+                border-radius: 19px;
+                background: about-retry-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "Повторить";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                about-retry-ta := TouchArea {
+                    clicked => { Now.retry-about(); }
+                }
+            }
+            if !Now.about-loading && Now.about-error == "": Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, Now.about-rows.length * 64px);
+                for row[i] in Now.about-rows: TrackRow {
+                    width: parent.width;
+                    y: i * 64px;
+                    item: row;
+                    show-cover: false;
+                    clicked => {}
+                }
+            }
+        }
+    }
 }
 
 /// Страница исполнителя: круглая аватарка, популярные треки, альбомы и
@@ -2063,12 +2479,23 @@ component ArtistPage inherits Rectangle {
     in property <[Row]> tracks;
     in property <[Row]> albums;
     in property <[Row]> similar;
+    // 0 — основная страница, 1 — все треки, 2 — все альбомы.
+    in property <int> view: 0;
+    in property <bool> liked: false;
+    in property <bool> list-loading: false;
+    in property <string> list-error: "";
     callback back();
+    callback view-back();
     callback play-all();
     callback play-track(int);
     callback open-album(int);
     callback open-similar(int);
     callback retry();
+    callback all-tracks();
+    callback all-albums();
+    callback retry-list();
+    callback like();
+    callback wave();
 
     background: Theme.bg;
 
@@ -2107,14 +2534,20 @@ component ArtistPage inherits Rectangle {
                     vertical-alignment: center;
                 }
                 artist-back-ta := TouchArea {
-                    clicked => { root.back(); }
+                    clicked => {
+                        if root.view != 0 {
+                            root.view-back();
+                        } else {
+                            root.back();
+                        }
+                    }
                 }
             }
             Text {
                 x: 104px;
                 width: parent.width - 104px;
                 height: parent.height;
-                text: "Исполнитель";
+                text: root.view == 1 ? "Все треки" : root.view == 2 ? "Все альбомы" : "Исполнитель";
                 color: Theme.text;
                 font-size: 20px;
                 font-weight: 700;
@@ -2149,7 +2582,7 @@ component ArtistPage inherits Rectangle {
             }
         }
 
-        if !root.loading && root.error == "": Flickable {
+        if !root.loading && root.error == "" && root.view == 0: Flickable {
             vertical-stretch: 1;
             content-width: self.width;
             content-height: body.preferred-height;
@@ -2201,39 +2634,96 @@ component ArtistPage inherits Rectangle {
                     overflow: elide;
                 }
 
-                Rectangle {
+                HorizontalLayout {
                     height: 44px;
-                    border-radius: 22px;
-                    background: artist-play-all-ta.pressed ? Theme.accent-pressed : Theme.accent;
-                    Text {
-                        text: "Слушать";
-                        color: Theme.on-accent;
-                        font-size: 15px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    spacing: 8px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: artist-play-all-ta.pressed ? Theme.accent-pressed : Theme.accent;
+                        Text {
+                            text: "Слушать";
+                            color: Theme.on-accent;
+                            font-size: 15px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        artist-play-all-ta := TouchArea {
+                            clicked => { root.play-all(); }
+                        }
                     }
-                    artist-play-all-ta := TouchArea {
-                        clicked => { root.play-all(); }
+                    Rectangle {
+                        width: 52px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: like-ta.pressed ? Theme.pressed : Theme.card;
+                        Text {
+                            text: root.liked ? "♥" : "♡";
+                            color: root.liked ? Theme.accent : Theme.text;
+                            font-size: 22px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        like-ta := TouchArea {
+                            clicked => { root.like(); }
+                        }
+                    }
+                    Rectangle {
+                        width: 92px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: wave-ta.pressed ? Theme.pressed : Theme.card;
+                        Text {
+                            text: "Волна";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        wave-ta := TouchArea {
+                            clicked => { root.wave(); }
+                        }
                     }
                 }
 
-                if root.tracks.length > 0: Text {
-                    text: "Популярные треки";
-                    color: Theme.text;
-                    font-size: 17px;
-                    font-weight: 700;
+                if root.tracks.length > 0: HorizontalLayout {
+                    height: 30px;
+                    Text {
+                        text: "Популярные треки";
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    SectionMore {
+                        label: "Все";
+                        clicked => { root.all-tracks(); }
+                    }
                 }
                 for row[i] in root.tracks: TrackRow {
                     item: row;
                     clicked => { root.play-track(i); }
                 }
 
-                if root.albums.length > 0: Text {
-                    text: "Альбомы";
-                    color: Theme.text;
-                    font-size: 17px;
-                    font-weight: 700;
+                if root.albums.length > 0: HorizontalLayout {
+                    height: 30px;
+                    Text {
+                        text: "Альбомы";
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    SectionMore {
+                        label: "Все";
+                        clicked => { root.all-albums(); }
+                    }
                 }
                 for row[i] in root.albums: TrackRow {
                     item: row;
@@ -2249,6 +2739,62 @@ component ArtistPage inherits Rectangle {
                 for row[i] in root.similar: TrackRow {
                     item: row;
                     clicked => { root.open-similar(i); }
+                }
+            }
+        }
+
+        // Подстраницы «Все треки» и «Все альбомы»: те же модели, но полный
+        // список, который Rust подставляет при переходе.
+        if !root.loading && root.error == "" && root.view != 0: Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+
+            Text {
+                visible: root.list-loading || root.list-error != "" || (root.view == 1 ? root.tracks.length == 0 : root.albums.length == 0);
+                text: root.list-loading
+                    ? "Загружаем список…"
+                    : root.list-error != ""
+                        ? root.list-error
+                        : root.view == 1 ? "У исполнителя пока нет треков" : "У исполнителя пока нет альбомов";
+                color: root.list-error != "" ? #ff8a80 : Theme.sub;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if root.list-error != "": Rectangle {
+                width: 140px;
+                height: 38px;
+                border-radius: 19px;
+                background: list-retry-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "Повторить";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                list-retry-ta := TouchArea {
+                    clicked => { root.retry-list(); }
+                }
+            }
+            if !root.list-loading && root.list-error == "": Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(self.height, (root.view == 1 ? root.tracks.length : root.albums.length) * 64px);
+                for row[i] in root.tracks: TrackRow {
+                    visible: root.view == 1;
+                    width: parent.width;
+                    y: i * 64px;
+                    item: row;
+                    clicked => { root.play-track(i); }
+                }
+                for row[i] in root.albums: TrackRow {
+                    visible: root.view == 2;
+                    width: parent.width;
+                    y: i * 64px;
+                    item: row;
+                    clicked => { root.open-album(i); }
                 }
             }
         }
@@ -2297,6 +2843,11 @@ export component App inherits Window {
     in-out property <[Row]> artist-tracks;
     in-out property <[Row]> artist-albums;
     in-out property <[Row]> artist-similar;
+    // 0 — основная страница артиста, 1 — все треки, 2 — все альбомы.
+    in-out property <int> artist-view: 0;
+    in-out property <bool> artist-liked: false;
+    in-out property <bool> artist-list-loading: false;
+    in-out property <string> artist-list-error: "";
 
     title: "Яндекс Музыка RS";
     background: Theme.bg;
@@ -2310,6 +2861,7 @@ export component App inherits Window {
     callback collection-play(int);
     callback collection-back();
     callback collection-retry();
+    callback collection-download();
     callback home-activate(int);
     callback home-retry();
     callback open-url(string);
@@ -2325,11 +2877,17 @@ export component App inherits Window {
     callback eq-open-panel();
     callback eq-close-panel();
     callback artist-back();
+    callback artist-view-back();
     callback artist-play-all();
     callback artist-play-track(int);
     callback artist-open-album(int);
     callback artist-open-similar(int);
     callback artist-retry();
+    callback artist-all-tracks();
+    callback artist-all-albums();
+    callback artist-list-retry();
+    callback artist-like();
+    callback artist-wave();
 
     Rectangle {
         width: parent.width;
@@ -2372,6 +2930,7 @@ export component App inherits Window {
                     play(index) => { root.collection-play(index); }
                     back => { root.collection-back(); }
                     retry => { root.collection-retry(); }
+                    download => { root.collection-download(); }
                 }
                 if root.logged-in && root.tab == 2: SearchPage {
                     query <=> root.search-query;
@@ -2397,6 +2956,7 @@ export component App inherits Window {
                         Now.lyrics-open = false;
                         Now.timer-open = false;
                         Now.queue-open = false;
+                        Now.about-open = false;
                         root.artist-open = false;
                         root.player-open = false;
                         root.logout();
@@ -2458,6 +3018,7 @@ export component App inherits Window {
                 Now.lyrics-open = false;
                 Now.timer-open = false;
                 Now.queue-open = false;
+                Now.about-open = false;
                 root.player-open = false;
             }
         }
@@ -2490,12 +3051,41 @@ export component App inherits Window {
             tracks: root.artist-tracks;
             albums: root.artist-albums;
             similar: root.artist-similar;
+            view: root.artist-view;
+            liked: root.artist-liked;
+            list-loading: root.artist-list-loading;
+            list-error: root.artist-list-error;
             back => { root.artist-back(); }
+            view-back => { root.artist-view-back(); }
             play-all => { root.artist-play-all(); }
             play-track(index) => { root.artist-play-track(index); }
             open-album(index) => { root.artist-open-album(index); }
             open-similar(index) => { root.artist-open-similar(index); }
             retry => { root.artist-retry(); }
+            all-tracks => { root.artist-all-tracks(); }
+            all-albums => { root.artist-all-albums(); }
+            retry-list => { root.artist-list-retry(); }
+            like => { root.artist-like(); }
+            wave => { root.artist-wave(); }
+        }
+
+        // Короткое сообщение поверх всего: итог скачивания, ошибки действий.
+        if Toast.visible: Rectangle {
+            x: 24px;
+            y: parent.height - 150px;
+            width: parent.width - 48px;
+            height: 48px;
+            border-radius: 24px;
+            background: Theme.card2;
+            opacity: 0.96;
+            Text {
+                text: Toast.text;
+                color: Theme.text;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
         }
     }
 }

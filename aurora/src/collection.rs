@@ -381,6 +381,55 @@ pub fn open_album(id: &str, title: &str) {
     ensure_loaded();
 }
 
+/// Открыть плейлист по uid/kind (например, из профиля). Как и `open_album`:
+/// карточки в текущем списке может не быть, деталь создаётся напрямую.
+pub fn open_playlist(uid: &str, kind: &str, title: &str) {
+    if uid.is_empty() || kind.is_empty() {
+        return;
+    }
+    let seq = next_seq();
+    let weak = ST.with(|s| {
+        let mut slot = s.borrow_mut();
+        let st = slot.as_mut()?;
+        st.seq = seq;
+        st.busy = false;
+        st.error.clear();
+        st.view_ids.clear();
+        st.detail = Some(Detail {
+            source: DetailSource::Playlist { uid: uid.to_string(), kind: kind.to_string() },
+            title: title.to_string(),
+            tracks: None,
+        });
+        Some(st.ui.clone())
+    });
+    let Some(ui) = weak.and_then(|w| w.upgrade()) else { return };
+
+    ui.set_collection_detail(true);
+    ui.set_collection_title(title.into());
+    ui.set_collection_rows(ModelRc::default());
+    ui.set_collection_loading(true);
+    ui.set_collection_error("".into());
+    ui.set_collection_waiting(false);
+    ensure_loaded();
+}
+
+/// Скачать открытый плейлист или альбом в «Музыку».
+pub fn download_detail() {
+    let snap = ST.with(|s| {
+        let st = s.borrow();
+        let st = st.as_ref()?;
+        let detail = st.detail.as_ref()?;
+        let tracks = detail.tracks.clone()?;
+        if tracks.is_empty() {
+            return None;
+        }
+        Some((st.ui.clone(), st.api.clone(), detail.title.clone(), tracks))
+    });
+    let Some((weak, api, title, tracks)) = snap else { return };
+    log(format!("коллекция: скачиваем «{title}» ({} треков)", tracks.len()));
+    crate::download::start(weak, api, title, tracks);
+}
+
 /// Запустить трек с указанного индекса: деталь или «Мне нравится».
 pub fn play(index: i32) {
     let snap = ST.with(|s| {

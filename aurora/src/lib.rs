@@ -67,13 +67,18 @@ mod tags;
 mod ynison;
 
 mod artist;
+mod about;
+mod blob;
 mod collection;
+mod download;
 mod home;
 mod intents;
 mod lyrics;
 #[allow(dead_code)]
 mod media;
+mod mood;
 mod output;
+mod profile;
 mod search;
 mod session;
 mod sleep;
@@ -100,6 +105,14 @@ static LOGIN_GEN: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     /// Кэш обложек создаётся на UI-потоке: внутри `Images` есть thread-local.
     static IMAGES: images::Images = images::Images::new(true);
+    /// Текущий API: им пользуются скачивание и «О треке», где нет своей копии.
+    static CURRENT_API: RefCell<Option<Arc<api::Api>>> = const { RefCell::new(None) };
+    /// Подложки «Моей волны» по цвету: рендерятся один раз на цвет.
+    static BLOBS: RefCell<blob::Blobs> = RefCell::new(blob::Blobs::default());
+    /// Трек, для которого сейчас выбраны цвета настроения.
+    static MOOD_TRACK: RefCell<String> = RefCell::new("\u{0}".to_string());
+    /// Таймер скрытия тоста живёт на UI-потоке.
+    static TOAST_TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
     /// Трек, для которого сейчас загружается обложка: поздний ответ старого
     /// трека не должен перерисовать новый.
     static COVER_TRACK: RefCell<String> = const { RefCell::new(String::new()) };
@@ -118,6 +131,59 @@ fn time(sec: f32) -> String {
     } else {
         format!("{}:{:02}", s / 60, s % 60)
     }
+}
+
+/// Запомнить API текущего входа: им пользуются экраны без своей копии.
+pub(crate) fn set_current_api(api: Option<Arc<api::Api>>) {
+    CURRENT_API.with(|a| *a.borrow_mut() = api);
+}
+
+/// API текущего входа, если аккаунт уже подключён.
+pub(crate) fn current_api() -> Option<Arc<api::Api>> {
+    CURRENT_API.with(|a| a.borrow().clone())
+}
+
+/// Короткое сообщение внизу экрана. Вызывается только на UI-потоке.
+pub(crate) fn show_toast(ui: &App, text: &str) {
+    let toast = ui.global::<Toast>();
+    toast.set_text(text.into());
+    toast.set_visible(true);
+    TOAST_TIMER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let timer = slot.get_or_insert_with(slint::Timer::default);
+        let weak = ui.as_weak();
+        timer.start(slint::TimerMode::SingleShot, Duration::from_millis(2600), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Toast>().set_visible(false);
+            }
+        });
+    });
+}
+
+/// Подложка плеера по настроению трека: три оттенка и размытая арка.
+/// Пересобирается только при смене трека, а не каждые 300 мс.
+fn sync_mood(ui: &App, track: Option<&api::Track>) {
+    let id = track.map(|t| t.id.as_str()).unwrap_or("");
+    let changed = MOOD_TRACK.with(|key| {
+        let mut key = key.borrow_mut();
+        if key.as_str() == id {
+            return false;
+        }
+        *key = id.to_string();
+        true
+    });
+    if !changed {
+        return;
+    }
+    let palette = mood::palette(track.and_then(|t| t.mood));
+    let color = |c: mood::Rgb| slint::Color::from_rgb_f32(c[0], c[1], c[2]);
+    let now = ui.global::<Now>();
+    now.set_mood_color_1(color(palette[0]));
+    now.set_mood_color_2(color(palette[2]));
+    now.set_mood_color_3(color(palette[4]));
+    let tint = blob::tint(track.and_then(|t| t.color));
+    let image = BLOBS.with(|b| b.borrow_mut().get(tint));
+    now.set_mood_blob(image);
 }
 
 /// Строки «Далее» из `Shared.upcoming`. Ключ включает id текущего трека:
@@ -219,6 +285,8 @@ fn sync_now(ui: &App, player: &Player) {
     now.set_shuffle(s.shuffle);
     sync_queue(ui, &s);
     lyrics::sync(ui, &s);
+    sync_mood(ui, s.track.as_ref());
+    about::sync(s.track.as_ref());
 
     match &s.track {
         Some(track) => {
@@ -330,10 +398,18 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     // Старый поток опроса не должен вернуть аккаунт после выхода.
     LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
     session::invalidate();
+    set_current_api(None);
     ui.global::<Now>().set_wave_starting(false);
+    {
+        let downloads = ui.global::<Downloads>();
+        downloads.set_busy(false);
+        downloads.set_status("".into());
+    }
     search::clear();
     collection::clear();
     artist::clear();
+    profile::clear();
+    about::clear();
     home::clear();
     lyrics::clear();
     // Таймер сна пережил бы выход и выключил чужую сессию.
@@ -425,11 +501,14 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                                 ui.set_login_code("".into());
                                 ui.set_login_hint("".into());
                                 let api = Arc::new(api::Api::new(&access));
+                                set_current_api(Some(api.clone()));
                                 let images = IMAGES.with(|i| i.clone());
                                 lyrics::start(&ui, api.clone());
                                 search::start(&ui, api.clone(), images.clone());
                                 home::start(&ui, api.clone(), images.clone(), home_player);
                                 artist::start(&ui, api.clone(), images.clone(), collection_player.clone());
+                                profile::start(&ui, api.clone(), images.clone(), collection_player.clone());
+                                about::start(&ui, api.clone());
                                 collection::start(&ui, api, images, collection_player);
                                 home::ensure_loaded();
                                 ui.set_logged_in(true);
@@ -513,11 +592,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
     if let Some(token) = cfg.token.clone() {
         log("вход: найден сохранённый токен");
         let api = Arc::new(api::Api::new(&token));
+        set_current_api(Some(api.clone()));
         let images = IMAGES.with(|i| i.clone());
         lyrics::start(&ui, api.clone());
         search::start(&ui, api.clone(), images.clone());
         home::start(&ui, api.clone(), images.clone(), player.clone());
         artist::start(&ui, api.clone(), images.clone(), player.clone());
+        profile::start(&ui, api.clone(), images.clone(), player.clone());
+        about::start(&ui, api.clone());
         collection::start(&ui, api, images, player.clone());
         home::ensure_loaded();
         ui.set_logged_in(true);
@@ -733,6 +815,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if ui.get_tab() == 0 {
                 home::ensure_loaded();
             }
+            if ui.get_tab() == 3 {
+                profile::ensure_loaded();
+            }
         });
     }
 
@@ -745,6 +830,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             if ui.get_tab() == 0 {
                 home::ensure_loaded();
+            }
+            if ui.get_tab() == 3 {
+                profile::ensure_loaded();
             }
         }
     });
@@ -801,18 +889,64 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_collection_play(collection::play);
     ui.on_collection_back(collection::back);
     ui.on_collection_retry(collection::retry);
+    ui.on_collection_download(collection::download_detail);
     ui.on_artist_back(artist::back);
+    ui.on_artist_view_back(artist::view_back);
     ui.on_artist_play_all(artist::play_all);
     ui.on_artist_play_track(artist::play_track);
     ui.on_artist_open_album(artist::open_album);
     ui.on_artist_open_similar(artist::open_similar);
     ui.on_artist_retry(artist::retry);
+    ui.on_artist_all_tracks(artist::show_all_tracks);
+    ui.on_artist_all_albums(artist::show_all_albums);
+    ui.on_artist_list_retry(artist::retry_list);
+    ui.on_artist_like(artist::toggle_like);
+    ui.on_artist_wave(artist::play_wave);
     ui.on_home_activate(home::activate);
     ui.on_home_retry(home::retry);
 
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
     ui.on_test_sound(tone::start);
+
+    {
+        let profile = ui.global::<Profile>();
+        profile.on_retry(profile::retry);
+        profile.on_open_playlist(profile::open_playlist);
+        profile.on_play_history(profile::play_history);
+        profile.on_download_likes(profile::download_likes);
+        profile.on_open_link(|url| sys::open_url(&url));
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.global::<Now>().on_download(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(track) = player.state().track.clone() else {
+                show_toast(&ui, "Сейчас ничего не играет");
+                return;
+            };
+            let Some(api) = current_api() else {
+                show_toast(&ui, "Сначала войдите в аккаунт");
+                return;
+            };
+            log(format!("скачивание: «{}»", track.title));
+            download::start(ui.as_weak(), api, String::new(), vec![track]);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.global::<Now>().on_open_about(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(track) = player.state().track.clone() else { return };
+            about::open(&ui, track);
+        });
+    }
+    ui.global::<Now>().on_close_about(about::close);
+    ui.global::<Now>().on_retry_about(about::retry);
 
     {
         let weak = ui.as_weak();
