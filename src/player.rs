@@ -307,6 +307,22 @@ fn round3(x: f64) -> f64 {
 /// Скачиваемый трек, его декодер и формат («MP3 320»).
 type Audio = (Arc<Buf>, Decoder<Reader>, String);
 
+/// Платформенный офлайн-кэш: путь к файлу трека и подпись формата.
+/// `None` — трек не скачан, играем из сети.
+pub type LocalTrack = Arc<dyn Fn(&Track) -> Option<(std::path::PathBuf, String)> + Send + Sync>;
+
+static LOCAL_TRACK: Mutex<Option<LocalTrack>> = Mutex::new(None);
+
+/// Подключить локальный источник треков. Вызывается платформой один раз.
+pub fn set_local_track(source: Option<LocalTrack>) {
+    *LOCAL_TRACK.lock().unwrap() = source;
+}
+
+fn local_track(t: &Track) -> Option<(std::path::PathBuf, String)> {
+    let source = LOCAL_TRACK.lock().unwrap().clone();
+    source.and_then(|f| f(t))
+}
+
 /// Имя выхода Windows по умолчанию. На Linux звук идёт в «default», и за сменой устройства
 /// там следит PipeWire или PulseAudio.
 #[cfg(windows)]
@@ -358,6 +374,20 @@ const STALL_LIMIT: Duration = Duration::from_secs(3);
 const BROKEN_AGAIN: Duration = Duration::from_secs(30);
 
 fn load_track(api: &Api, t: &Track) -> Res<Audio> {
+    // Офлайн-кэш платформы: локальный файл важнее сети. Если он битый,
+    // молча откатываемся к обычной загрузке.
+    if let Some((path, format)) = local_track(t) {
+        match Buf::local(&path) {
+            Ok(buf) => match Decoder::new(buf.reader()) {
+                Ok(dec) => {
+                    log(format!("офлайн: играем {}", path.display()));
+                    return Ok((buf, dec, format));
+                }
+                Err(e) => log(format!("офлайн {}: {e}", path.display())),
+            },
+            Err(e) => log(format!("офлайн {e}")),
+        }
+    }
     let (url, format) = api.stream_url(&t.id)?;
     let (again, id) = (api.clone(), t.id.clone());
     // Ссылка подписана и живёт недолго, поэтому для докачки берётся новая.

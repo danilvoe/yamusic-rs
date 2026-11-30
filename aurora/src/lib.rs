@@ -77,6 +77,7 @@ mod lyrics;
 #[allow(dead_code)]
 mod media;
 mod mood;
+mod offline;
 mod output;
 mod profile;
 mod search;
@@ -392,13 +393,16 @@ fn set_login_screen(weak: &slint::Weak<App>, gen: u64, code: String, hint: Strin
     });
 }
 
-/// Выход в экран входа: убрать данные аккаунта и токен. `notice` объясняет,
-/// почему вход понадобился снова (например, истёк срок).
+/// Выход в экран входа: убрать данные аккаунта, токен и скачанные треки.
+/// `notice` объясняет, почему вход понадобился снова (например, истёк срок).
 fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::SleepTimer>>, notice: &str) {
     // Старый поток опроса не должен вернуть аккаунт после выхода.
     LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
     session::invalidate();
     set_current_api(None);
+    // Сначала останавливаем загрузку, иначе она допишет файл после очистки.
+    download::cancel();
+    offline::clear();
     ui.global::<Now>().set_wave_starting(false);
     {
         let downloads = ui.global::<Downloads>();
@@ -446,6 +450,7 @@ pub(crate) fn expire_session(ui: &App, player: &Player, sleep_timer: &Rc<RefCell
 fn start_login(ui: &App, player: Player, notice: &str) {
     let gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     session::invalidate();
+    offline::close();
     let notice = notice.trim().to_string();
     ui.set_logged_in(false);
     ui.global::<Now>().set_wave_starting(false);
@@ -489,6 +494,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                         cfg.token_expires = token.expires_in.map(|s| config::now_secs() + s);
                         cfg.save();
                         log("вход: токен получен и сохранён");
+                        crate::offline::open();
                         let access = token.access.clone();
                         player.send(Cmd::Login(access.clone()));
 
@@ -558,6 +564,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // Плеер живёт в своём потоке; MPRIS и системные ресурсы подключаются сразу,
     // ещё до входа в аккаунт.
     let player = Player::spawn(std::sync::Arc::new(|| {}));
+    // Офлайн-кэш: плеер сначала спрашивает локальный файл, потом сеть.
+    offline::init();
+    player::set_local_track(Some(Arc::new(|t: &api::Track| offline::lookup(&t.id))));
     // Громкость на телефоне задают системные кнопки; свой ползунок не нужен.
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
@@ -591,6 +600,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_eq_gains(ModelRc::new(VecModel::from(cfg.eq_gains.to_vec())));
     if let Some(token) = cfg.token.clone() {
         log("вход: найден сохранённый токен");
+        // Файлы прошлой сессии можно играть сразу, ещё до ответа профиля.
+        offline::open();
         let api = Arc::new(api::Api::new(&token));
         set_current_api(Some(api.clone()));
         let images = IMAGES.with(|i| i.clone());
@@ -608,6 +619,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         // Токен мог истечь, пока приложение было закрыто: продлеваем заранее.
         session::refresh_if_needed();
     } else {
+        // Токена нет: остатки офлайн-кэша не должны пережить выход.
+        offline::clear();
         start_login(&ui, player.clone(), "");
     }
 
@@ -932,7 +945,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 return;
             };
             log(format!("скачивание: «{}»", track.title));
-            download::start(ui.as_weak(), api, String::new(), vec![track]);
+            download::start(ui.as_weak(), api, vec![track]);
         });
     }
 

@@ -35,7 +35,7 @@ slint = { version = "~1.18", default-features = false, features = [
 # объединение фич: Skia собирается со встроенной freetype. Иначе бинарник
 # требует libfreetype.so.6, а её нет в списке разрешённых библиотек Авроры.
 skia-safe = { version = "0.153.3", default-features = false, features = ["embed-freetype"], optional = true }
-rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-aac", "symphonia-isomp4"] }
+rodio = { version = "0.20", default-features = false, features = ["symphonia-flac", "symphonia-mp3", "symphonia-aac", "symphonia-isomp4"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip"] }
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 serde = { version = "1", features = ["derive"] }

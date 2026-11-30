@@ -46,7 +46,7 @@ export struct HomeRow {
     explicit: bool,
 }
 
-/// Скачивание в «Музыку»: прогресс виден в профиле.
+/// Скачивание в офлайн-кэш: прогресс виден в профиле.
 export global Downloads {
     in-out property <bool> busy: false;
     in-out property <string> status: "";
@@ -1170,11 +1170,11 @@ component ProfilePage inherits Rectangle {
                     overflow: elide;
                 }
 
-                SettingsHeading { label: "Скачивание в «Музыку»"; }
+                SettingsHeading { label: "Скачивание"; }
                 Text {
                     text: Downloads.status != ""
                         ? Downloads.status
-                        : "Файлы сохраняются в ~/Music/Яндекс Музыка.";
+                        : "Треки хранятся в папке приложения и играются без сети.";
                     color: Downloads.busy ? Theme.accent : Theme.sub;
                     font-size: 12px;
                     wrap: word-wrap;
@@ -1187,6 +1187,12 @@ component ProfilePage inherits Rectangle {
                 ProfileButton {
                     label: "Выйти из аккаунта";
                     clicked => { root.logout(); }
+                }
+                Text {
+                    text: "При выходе скачанные треки удаляются.";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
                 }
                 ProfileButton {
                     label: "Проверить звонок (MP3)";

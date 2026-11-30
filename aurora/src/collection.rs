@@ -427,7 +427,7 @@ pub fn download_detail() {
     });
     let Some((weak, api, title, tracks)) = snap else { return };
     log(format!("коллекция: скачиваем «{title}» ({} треков)", tracks.len()));
-    crate::download::start(weak, api, title, tracks);
+    crate::download::start(weak, api, tracks);
 }
 
 /// Запустить трек с указанного индекса: деталь или «Мне нравится».

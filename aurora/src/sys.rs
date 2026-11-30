@@ -80,6 +80,11 @@ pub fn cache_base() -> PathBuf {
     xdg_base("XDG_CACHE_HOME", ".cache").join(ORG).join(APP)
 }
 
+/// База данных приложения: офлайн-кэш скачанных треков.
+pub fn data_base() -> PathBuf {
+    xdg_base("XDG_DATA_HOME", ".local/share").join(ORG).join(APP)
+}
+
 fn user_dir(name: &str) -> Option<PathBuf> {
     let dirs = std::fs::read_to_string(xdg_base("XDG_CONFIG_HOME", ".config").join("user-dirs.dirs")).ok()?;
     let value = dirs.lines().find_map(|line| line.strip_prefix(&format!("XDG_{name}_DIR=")))?;

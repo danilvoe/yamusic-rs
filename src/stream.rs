@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -91,6 +92,18 @@ impl Buf {
 
     pub fn reader(self: &Arc<Self>) -> Reader {
         Reader { buf: self.clone(), pos: 0 }
+    }
+
+    /// Локальный файл: тот же `Reader` и `Seek`, что у сетевого буфера, но без
+    /// фоновой загрузки. Нужен платформам с офлайн-кэшем.
+    pub fn local(path: &Path) -> Result<Arc<Buf>, String> {
+        let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let len = file.metadata().map_err(|e| format!("{}: {e}", path.display()))?.len();
+        Ok(Arc::new(Buf {
+            file,
+            state: Mutex::new(State { have: len, len: Some(len), done: true, err: None }),
+            cv: Condvar::new(),
+        }))
     }
 
     /// Загрузка закончилась, успешно или нет.

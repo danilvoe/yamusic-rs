@@ -237,7 +237,7 @@ pub fn download_likes() {
             let Some(ui) = weak.upgrade() else { return };
             match res {
                 Ok(tracks) if !tracks.is_empty() => {
-                    crate::download::start(ui.as_weak(), dl_api, "Мне нравится".into(), tracks);
+                    crate::download::start(ui.as_weak(), dl_api, tracks);
                 }
                 Ok(_) => crate::show_toast(&ui, "В «Мне нравится» пока нет треков"),
                 Err(e) => {

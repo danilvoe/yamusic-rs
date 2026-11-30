@@ -184,6 +184,7 @@ fn apply(token: auth::Token, reactive: bool) {
     }
 
     let api = Arc::new(Api::new(&access));
+    crate::offline::open();
     crate::set_current_api(Some(api.clone()));
     crate::home::set_api(api.clone());
     crate::search::set_api(api.clone());
