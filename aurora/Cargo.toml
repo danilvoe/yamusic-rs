@@ -52,6 +52,9 @@ mpris-server = "0.10"
 async-io = "2"
 futures-lite = "2"
 zbus = "5"
+# Прямое подключение к компоновщику для буфера обмена: arboard из Slint
+# требует wlr-data-control, которого в Lipstick нет.
+wayland-client = "0.31"
 
 [build-dependencies]
 slint-build = "~1.18"

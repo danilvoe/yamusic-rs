@@ -6445,6 +6445,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tungstenite",
+ "wayland-client",
  "zbus",
 ]
 

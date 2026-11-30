@@ -748,6 +748,8 @@ component LoginScreen inherits Rectangle {
     in property <string> hint;
     callback open-login();
     callback retry();
+    /// Отдать код в буфер обмена: Slint на Авроре этого не умеет.
+    callback copy-code();
 
     background: Theme.bg;
 
@@ -795,7 +797,7 @@ component LoginScreen inherits Rectangle {
             }
             open-ta := TouchArea {
                 clicked => {
-                    root.copy-code();
+                    root.do-copy();
                     root.open-login();
                 }
             }
@@ -813,7 +815,7 @@ component LoginScreen inherits Rectangle {
                 vertical-alignment: center;
             }
             copy-ta := TouchArea {
-                clicked => { root.copy-code(); }
+                clicked => { root.do-copy(); }
             }
         }
         Rectangle {
@@ -822,8 +824,9 @@ component LoginScreen inherits Rectangle {
             background: retry-ta.pressed ? Theme.pressed : Theme.card2;
             Text {
                 text: "Получить новый код";
-                color: Theme.sub;
+                color: Theme.text;
                 font-size: 15px;
+                font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -833,19 +836,13 @@ component LoginScreen inherits Rectangle {
         }
     }
 
-    // У Slint нет функции «положить в буфер», а у поля ввода есть copy().
-    clip := TextInput {
-        visible: false;
-        read-only: true;
-        text: root.code;
-    }
     property <bool> copied;
-    function copy-code() {
+    changed code => { root.copied = false; }
+    function do-copy() {
         if root.code == "" {
             return;
         }
-        clip.select-all();
-        clip.copy();
+        root.copy-code();
         root.copied = true;
     }
 }
@@ -2873,6 +2870,7 @@ export component App inherits Window {
     callback open-url(string);
     callback open-login();
     callback retry-login();
+    callback copy-login-code();
     callback logout();
     callback test-sound();
     callback quality-changed(int);
@@ -2913,6 +2911,7 @@ export component App inherits Window {
                     hint: root.login-hint;
                     open-login => { root.open-login(); }
                     retry => { root.retry-login(); }
+                    copy-code => { root.copy-login-code(); }
                 }
 
                 if root.logged-in && root.tab == 0: HomePage {

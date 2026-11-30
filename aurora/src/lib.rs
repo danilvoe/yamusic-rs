@@ -69,6 +69,7 @@ mod ynison;
 mod artist;
 mod about;
 mod blob;
+mod clipboard;
 mod collection;
 mod download;
 mod home;
@@ -1079,6 +1080,18 @@ pub fn run() -> Result<(), slint::PlatformError> {
         ui.on_retry_login(move || {
             if let Some(ui) = weak.upgrade() {
                 start_login(&ui, player.clone(), "");
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_copy_login_code(move || {
+            if let Some(ui) = weak.upgrade() {
+                let code = ui.get_login_code().to_string();
+                if sys::copy_text(&code) {
+                    log(format!("вход: код {code} скопирован в буфер обмена"));
+                }
             }
         });
     }

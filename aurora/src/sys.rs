@@ -6,7 +6,6 @@
 
 #![allow(dead_code)]
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -162,18 +161,20 @@ fn intent_open(url: &str) -> Result<(), String> {
 }
 
 /// Скопировать текст в буфер обмена (для «Поделиться ссылкой»).
-pub fn copy_text(text: &str) {
-    if let Ok(mut child) = Command::new("wl-copy").stdin(Stdio::piped()).stdout(Stdio::null()).spawn() {
-        if let Some(stdin) = child.stdin.as_mut() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        let _ = child.wait();
-    }
+///
+/// В песочнице Sailjail нет ни `wl-copy`, ни X11, а Slint на Авроре копирует
+/// через `arboard`, который ждёт `zwlr_data_control` от компоновщика. Lipstick
+/// его не предоставляет, поэтому работаем с `wl_data_device` напрямую.
+pub fn copy_text(text: &str) -> bool {
+    crate::clipboard::set(text)
 }
 
 pub fn share(text: &str) {
-    copy_text(text);
-    crate::config::log("ссылка скопирована в буфер обмена");
+    if copy_text(text) {
+        crate::config::log("ссылка скопирована в буфер обмена");
+    } else {
+        crate::config::log("буфер обмена недоступен: ссылка не скопирована");
+    }
 }
 
 /// В песочнице Sailjail отдельное разрешение на запись в «Музыку» не нужно:
