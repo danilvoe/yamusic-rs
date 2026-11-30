@@ -1056,6 +1056,8 @@ component ProfilePage inherits Rectangle {
     // 0 — высокое, 1 — оптимальное, 2 — экономное.
     in property <int> quality: 0;
     in property <bool> crossfade: false;
+    // Фон плеера переливается; выключено — неподвижный градиент без расхода CPU.
+    in property <bool> wave-motion: false;
     in property <bool> eq-on: false;
     in property <int> eq-preset: 0;
     in property <[string]> eq-presets;
@@ -1064,6 +1066,7 @@ component ProfilePage inherits Rectangle {
     callback test-sound();
     callback quality-changed(int);
     callback crossfade-changed(bool);
+    callback wave-motion-changed(bool);
     callback eq-toggle();
     callback eq-open-panel();
 
@@ -1247,6 +1250,19 @@ component ProfilePage inherits Rectangle {
                     label: "Плавный переход, 6 секунд";
                     checked: root.crossfade;
                     toggled => { root.crossfade-changed(!root.crossfade); }
+                }
+
+                SettingsHeading { label: "Моя волна"; }
+                SettingsSwitch {
+                    label: "Движение волны";
+                    checked: root.wave-motion;
+                    toggled => { root.wave-motion-changed(!root.wave-motion); }
+                }
+                Text {
+                    text: "Фон плеера плавно переливается. Расходует больше заряда.";
+                    color: Theme.sub;
+                    font-size: 12px;
+                    wrap: word-wrap;
                 }
 
                 SettingsHeading { label: "Эквалайзер"; }
@@ -1897,9 +1913,125 @@ component ToggleButton inherits Rectangle {
     }
 }
 
+/// Живая подложка плеера: три мягких пятна настроения трека.
+///
+/// GL на Авроре занят Skia, поэтому шейдер волны из Android-версии заменён
+/// радиальными градиентами Slint, а движение — обычными анимациями свойств.
+/// Пока движение выключено, таймеры не идут и кадры не перерисовываются.
+component MoodBackdrop inherits Rectangle {
+    in property <bool> moving: false;
+
+    // Локальные копии цветов: смена трека перекрашивает фон плавно, а не рывком.
+    property <color> c1: Now.mood-color-1;
+    property <color> c2: Now.mood-color-2;
+    property <color> c3: Now.mood-color-3;
+    animate c1 { duration: 700ms; easing: ease-in-out; }
+    animate c2 { duration: 700ms; easing: ease-in-out; }
+    animate c3 { duration: 700ms; easing: ease-in-out; }
+
+    background: Theme.bg;
+    clip: true;
+
+    // Фазы движения пятен: у каждого свой период, чтобы фон не пульсировал
+    // синхронно. `init`/`changed` сразу запускают первую анимацию.
+    property <bool> p1: true;
+    property <bool> p2: true;
+    property <bool> p3: true;
+
+    Timer {
+        interval: 14s;
+        running: root.moving;
+        triggered => { root.p1 = !root.p1; }
+    }
+    Timer {
+        interval: 18s;
+        running: root.moving;
+        triggered => { root.p2 = !root.p2; }
+    }
+    Timer {
+        interval: 22s;
+        running: root.moving;
+        triggered => { root.p3 = !root.p3; }
+    }
+    init => {
+        if root.moving {
+            root.p1 = !root.p1;
+            root.p2 = !root.p2;
+            root.p3 = !root.p3;
+        }
+    }
+    changed moving => {
+        if root.moving {
+            root.p1 = !root.p1;
+            root.p2 = !root.p2;
+            root.p3 = !root.p3;
+        }
+    }
+
+    // Основа: диагональ из трёх оттенков. Прозрачность подобрана вручную:
+    // текст и обложка должны оставаться читаемыми на тёмном фоне.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(165deg,
+            root.c1.transparentize(0.70) 0%,
+            root.c2.transparentize(0.78) 55%,
+            root.c3.transparentize(0.66) 100%);
+    }
+
+    // Верхнее пятно — самое крупное: свет как бы идёт из-за обложки.
+    Rectangle {
+        width: parent.width * 1.3;
+        height: self.width;
+        property <length> dx: root.p1 ? 30px : -30px;
+        property <length> dy: root.p1 ? 18px : -14px;
+        animate dx { duration: 14s; easing: ease-in-out; }
+        animate dy { duration: 14s; easing: ease-in-out; }
+        x: (parent.width - self.width) / 2 + self.dx;
+        y: -self.height * 0.38 + self.dy;
+        background: @radial-gradient(circle,
+            root.c1.transparentize(0.58) 0%,
+            root.c1.transparentize(0.86) 55%,
+            root.c1.transparentize(1) 78%);
+    }
+
+    // Среднее пятно ходит вбок и чуть вниз.
+    Rectangle {
+        width: parent.width * 1.05;
+        height: self.width;
+        property <length> dx: root.p2 ? 24px : -26px;
+        property <length> dy: root.p2 ? 20px : -12px;
+        animate dx { duration: 18s; easing: ease-in-out; }
+        animate dy { duration: 18s; easing: ease-in-out; }
+        x: -self.width * 0.15 + self.dx;
+        y: parent.height * 0.28 + self.dy;
+        background: @radial-gradient(circle,
+            root.c2.transparentize(0.62) 0%,
+            root.c2.transparentize(0.88) 58%,
+            root.c2.transparentize(1) 80%);
+    }
+
+    // Нижнее пятно подсвечивает низ экрана под управлением.
+    Rectangle {
+        width: parent.width * 1.35;
+        height: self.width;
+        property <length> dx: root.p3 ? 22px : -22px;
+        property <length> dy: root.p3 ? 16px : -18px;
+        animate dx { duration: 22s; easing: ease-in-out; }
+        animate dy { duration: 22s; easing: ease-in-out; }
+        x: parent.width - self.width * 0.72 + self.dx;
+        y: parent.height - self.height * 0.55 + self.dy;
+        background: @radial-gradient(circle,
+            root.c3.transparentize(0.58) 0%,
+            root.c3.transparentize(0.88) 56%,
+            root.c3.transparentize(1) 78%);
+    }
+}
+
 // Полноэкранный плеер поверх страниц и нижней навигации. Отдельного окна нет:
 // слой растянут по окну `App` и закрывается кнопкой «Назад».
 component PlayerOverlay inherits Rectangle {
+    in property <bool> wave-motion: false;
     callback close();
 
     background: Theme.bg;
@@ -1911,11 +2043,10 @@ component PlayerOverlay inherits Rectangle {
     }
 
     // Настроение трека: мягкая цветная подложка под обложкой и управлением.
-    Rectangle {
+    MoodBackdrop {
         width: parent.width;
         height: parent.height;
-        background: @linear-gradient(160deg, Now.mood-color-1 0%, Now.mood-color-2 55%, Now.mood-color-3 100%);
-        opacity: 0.28;
+        moving: root.wave-motion;
     }
 
     // Квадрат обложки: на 360×800 это 288 px, на большом экране — до 420 px.
@@ -3411,6 +3542,8 @@ export component App inherits Window {
     // 0/1/2 — высокое/оптимальное/экономное.
     in-out property <int> quality-index: 0;
     in-out property <bool> crossfade-on: false;
+    // Живой фон полноэкранного плеера (настройка «Движение волны»).
+    in-out property <bool> wave-motion: false;
     // Эквалайзер: те же поля, что в `Config`; `eq-preset` — индекс в списке.
     in-out property <bool> eq-on: false;
     in-out property <int> eq-preset: 0;
@@ -3474,6 +3607,7 @@ export component App inherits Window {
     callback test-sound();
     callback quality-changed(int);
     callback crossfade-changed(bool);
+    callback wave-motion-changed(bool);
     callback eq-toggle();
     callback eq-preset-pick(int);
     callback eq-band(int, float);
@@ -3565,11 +3699,13 @@ export component App inherits Window {
                     version: root.version;
                     quality: root.quality-index;
                     crossfade: root.crossfade-on;
+                    wave-motion: root.wave-motion;
                     eq-on: root.eq-on;
                     eq-preset: root.eq-preset;
                     eq-presets: root.eq-presets;
                     quality-changed(index) => { root.quality-changed(index); }
                     crossfade-changed(on) => { root.crossfade-changed(on); }
+                    wave-motion-changed(on) => { root.wave-motion-changed(on); }
                     eq-toggle => { root.eq-toggle(); }
                     eq-open-panel => { root.eq-open-panel(); }
                     logout => {
@@ -3634,6 +3770,7 @@ export component App inherits Window {
         if root.player-open && root.logged-in && Now.has-track: PlayerOverlay {
             width: parent.width;
             height: parent.height;
+            wave-motion: root.wave-motion;
             close => {
                 Now.lyrics-open = false;
                 Now.timer-open = false;

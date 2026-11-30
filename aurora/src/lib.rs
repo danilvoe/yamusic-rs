@@ -595,6 +595,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.global::<Now>().set_quality(cfg.quality.into());
     ui.set_quality_index(cfg.quality.into());
     ui.set_crossfade_on(cfg.crossfade_secs > 0);
+    ui.set_wave_motion(cfg.wave_motion);
     player.send(Cmd::Crossfade(cfg.crossfade()));
     // Эквалайзер применяем до входа, как и остальные настройки звука: пресет
     // и полосы уже действуют на первый включённый трек.
@@ -1012,6 +1013,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 ui.set_crossfade_on(on);
             }
             log(format!("настройки: кроссфейд {on}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_wave_motion_changed(move |on| {
+            let mut cfg = config::Config::load();
+            cfg.wave_motion = on;
+            cfg.save();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_wave_motion(on);
+            }
+            log(format!("настройки: движение волны {on}"));
         });
     }
 
