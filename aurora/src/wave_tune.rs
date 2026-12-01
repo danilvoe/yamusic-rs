@@ -350,6 +350,7 @@ pub fn tune(group: i32, option: i32) {
     let Some((weak, player, played, settings)) = snap else { return };
     let Some(ui) = weak.upgrade() else { return };
     show();
+    crate::note_wave_start(&player);
     match played {
         Some(a) => {
             log(format!("волна: занятие «{}»", a.name));
@@ -391,6 +392,7 @@ pub fn reset() {
     let Some(ui) = weak.upgrade() else { return };
     show();
     log("волна: настройки сброшены");
+    crate::note_wave_start(&player);
     player.send(Cmd::Wave(Source::Wave));
     player.send(Cmd::Resume);
     ui.global::<Now>().set_wave_starting(true);

@@ -128,6 +128,17 @@ thread_local! {
     /// Ключ показанной очереди: id текущего трека и id строк `upcoming`.
     /// Модель Slint пересобирается только при смене ключа, не каждые 300 мс.
     static QUEUE_IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Ожидание запуска волны: трек в момент запроса и время запроса.
+    static WAVE_START: RefCell<Option<WaveStart>> = const { RefCell::new(None) };
+}
+
+/// Запрос волны, для которого ещё показывается «Включаем „Мою волну“…».
+/// Индикатор снимается по смене трека, загрузке, ошибке или таймауту: новый
+/// трек иногда приходит быстрее первого тика 300 мс, и `loading` не попадает
+/// в UI, из-за чего кнопка оставалась заблокированной до перезапуска.
+struct WaveStart {
+    track: Option<String>,
+    at: Instant,
 }
 
 fn time(sec: f32) -> String {
@@ -147,6 +158,18 @@ pub(crate) fn set_current_api(api: Option<Arc<api::Api>>) {
 /// API текущего входа, если аккаунт уже подключён.
 pub(crate) fn current_api() -> Option<Arc<api::Api>> {
     CURRENT_API.with(|a| a.borrow().clone())
+}
+
+/// Запомнить, что запуск волны ожидается. Вызывается до `Cmd::Wave` /
+/// `Cmd::TuneWave`, чтобы `sync_now` мог отличить новый трек от прежнего.
+pub(crate) fn note_wave_start(player: &Player) {
+    let track = player.state().track.as_ref().map(|t| t.id.clone());
+    WAVE_START.with(|slot| *slot.borrow_mut() = Some(WaveStart { track, at: Instant::now() }));
+}
+
+/// Сбросить ожидание волны (выход из аккаунта, новый вход).
+fn reset_wave_start() {
+    WAVE_START.with(|slot| *slot.borrow_mut() = None);
 }
 
 /// Короткое сообщение внизу экрана. Вызывается только на UI-потоке.
@@ -258,9 +281,24 @@ fn sync_now(ui: &App, player: &Player) {
     now.set_playing(s.playing);
     now.set_loading(s.loading);
     now.set_has_track(s.track.is_some());
-    // Новый трек начал грузиться или запрос волны упал — индикатор больше не нужен.
-    if now.get_wave_starting() && (s.loading || matches!(s.status, Status::Failed(_))) {
-        now.set_wave_starting(false);
+    // Новый трек начал грузиться, запрос волны упал, трек уже сменился или
+    // ожидание затянулось — индикатор больше не нужен.
+    if now.get_wave_starting() {
+        let started = WAVE_START.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let Some(wait) = slot.as_ref() else { return false };
+            let track_changed =
+                s.track.as_ref().map(|t| t.id.as_str()) != wait.track.as_deref();
+            let timed_out = wait.at.elapsed() > Duration::from_secs(20);
+            if track_changed || timed_out {
+                *slot = None;
+            }
+            track_changed || timed_out
+        });
+        if started || s.loading || matches!(s.status, Status::Failed(_)) {
+            now.set_wave_starting(false);
+            WAVE_START.with(|slot| *slot.borrow_mut() = None);
+        }
     }
     now.set_progress(if s.duration > 0.0 { (s.position / s.duration).clamp(0.0, 1.0) } else { 0.0 });
     now.set_position_text(time(s.position).into());
@@ -420,6 +458,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     download::cancel();
     offline::clear();
     ui.global::<Now>().set_wave_starting(false);
+    reset_wave_start();
     {
         let downloads = ui.global::<Downloads>();
         downloads.set_busy(false);
@@ -474,6 +513,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
     let notice = notice.trim().to_string();
     ui.set_logged_in(false);
     ui.global::<Now>().set_wave_starting(false);
+    reset_wave_start();
     ui.set_login_code("".into());
     ui.set_login_hint("Получаем код…".into());
 
@@ -901,6 +941,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 return;
             }
             log("плеер: моя волна");
+            note_wave_start(&player);
             ui.global::<Now>().set_wave_starting(true);
             player.send(Cmd::Wave(Source::Wave));
             // `Cmd::Wave` только наполняет очередь; играть начинает `Resume`.
