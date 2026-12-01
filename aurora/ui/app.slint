@@ -126,6 +126,10 @@ export global Now {
     in-out property <image> cover-big;
     in-out property <bool> has-track: false;
     in-out property <bool> liked: false;
+    // Состояние скачивания текущего трека для кнопки «⇩»: идёт загрузка или
+    // файл уже лежит в офлайн-кэше.
+    in-out property <bool> downloading: false;
+    in-out property <bool> downloaded: false;
     // 0 — выключен, 1 — повтор всех, 2 — повтор одного.
     in-out property <int> repeat: 0;
     in-out property <bool> shuffle: false;
@@ -2441,10 +2445,13 @@ component PlayerOverlay inherits Rectangle {
                 width: 44px;
                 height: 40px;
                 border-radius: 20px;
-                background: save-ta.pressed ? Theme.pressed : Theme.card;
+                background: Now.downloading || Now.downloaded
+                    ? Theme.pressed
+                    : (save-ta.pressed ? Theme.pressed : Theme.card);
                 Text {
-                    text: "⇩";
-                    color: Theme.text;
+                    // «…» — трек качается, «✓» — уже скачан.
+                    text: Now.downloading ? "…" : (Now.downloaded ? "✓" : "⇩");
+                    color: Now.downloading || Now.downloaded ? Theme.accent : Theme.text;
                     font-size: 20px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -3578,6 +3585,7 @@ component ArtistPage inherits Rectangle {
 /// Пункт шторки действий: вся строка — одна кнопка.
 component MenuAction inherits Rectangle {
     in property <string> label;
+    in property <color> text-color: Theme.text;
     callback clicked();
 
     height: 48px;
@@ -3589,7 +3597,7 @@ component MenuAction inherits Rectangle {
         width: max(0px, parent.width - 24px);
         height: parent.height;
         text: root.label;
-        color: Theme.text;
+        color: root.text-color;
         font-size: 15px;
         vertical-alignment: center;
         overflow: elide;
@@ -3607,6 +3615,8 @@ component TrackMenuSheet inherits Rectangle {
     in property <bool> liked: false;
     in property <bool> has-artist: false;
     in property <bool> has-album: false;
+    // «Скачать», «Скачивается…» или «Уже скачано»: состояние трека.
+    in property <string> download-label: "Скачать";
     callback close();
     callback action(string);
 
@@ -3677,7 +3687,9 @@ component TrackMenuSheet inherits Rectangle {
                 clicked => { root.action("last"); }
             }
             MenuAction {
-                label: "Скачать";
+                label: root.download-label;
+                // «Скачивается…» и «Уже скачано» выделены цветом.
+                text-color: root.download-label == "Скачать" ? Theme.text : Theme.accent;
                 clicked => { root.action("download"); }
             }
             if root.has-artist: MenuAction {
@@ -3916,6 +3928,7 @@ export component App inherits Window {
     in-out property <string> track-menu-title: "";
     in-out property <string> track-menu-subtitle: "";
     in-out property <bool> track-menu-liked: false;
+    in-out property <string> track-menu-download-label: "Скачать";
     in-out property <bool> track-menu-has-artist: false;
     in-out property <bool> track-menu-has-album: false;
     // Выбор плейлиста для трека из шторки.
@@ -4240,6 +4253,7 @@ export component App inherits Window {
             title: root.track-menu-title;
             subtitle: root.track-menu-subtitle;
             liked: root.track-menu-liked;
+            download-label: root.track-menu-download-label;
             has-artist: root.track-menu-has-artist;
             has-album: root.track-menu-has-album;
             close => { root.close-track-menu(); }

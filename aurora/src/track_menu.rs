@@ -39,6 +39,17 @@ fn next_seq() -> u64 {
     SEQ.fetch_add(1, Ordering::SeqCst) + 1
 }
 
+/// Подпись действия «Скачать»: трек уже в кэше или качается прямо сейчас.
+fn download_label(id: &str) -> &'static str {
+    if crate::offline::has(id) {
+        "Уже скачано"
+    } else if crate::download::is_downloading(id) {
+        "Скачивается…"
+    } else {
+        "Скачать"
+    }
+}
+
 /// Подключить шторку к окну. Вызывается на UI-потоке после создания плеера.
 pub fn start(ui: &App, player: Player, images: Images) {
     ST.with(|s| {
@@ -66,6 +77,8 @@ pub fn open_track(ui: &App, track: Track) {
     ui.set_track_menu_title(track.title.clone().into());
     ui.set_track_menu_subtitle(track.artists.clone().into());
     ui.set_track_menu_liked(liked);
+    // Сразу показываем состояние: скачан ли трек и не качается ли он сейчас.
+    ui.set_track_menu_download_label(download_label(&track.id).into());
     ui.set_track_menu_has_artist(!track.artist_list.is_empty());
     ui.set_track_menu_has_album(track.album_id.as_deref().is_some_and(|id| !id.is_empty()));
     ui.set_track_menu_open(true);
@@ -115,13 +128,21 @@ pub fn action(id: &str) {
             player.send(Cmd::Enqueue { track, next: false });
             crate::show_toast(&ui, "Добавлено в конец очереди");
         }
-        "download" => match crate::current_api() {
-            Some(api) => {
-                log(format!("меню трека: скачиваем «{}»", track.title));
-                crate::download::start(ui.as_weak(), api, vec![track]);
+        "download" => {
+            if crate::offline::has(&track.id) {
+                crate::show_toast(&ui, "Трек уже скачан");
+            } else if crate::download::is_downloading(&track.id) {
+                crate::show_toast(&ui, "Трек уже скачивается");
+            } else {
+                match crate::current_api() {
+                    Some(api) => {
+                        log(format!("меню трека: скачиваем «{}»", track.title));
+                        crate::download::start(ui.as_weak(), api, vec![track]);
+                    }
+                    None => crate::show_toast(&ui, "Сначала войдите в аккаунт"),
+                }
             }
-            None => crate::show_toast(&ui, "Сначала войдите в аккаунт"),
-        },
+        }
         "artist" => {
             if let Some(a) = track.artist_list.first() {
                 log(format!("меню трека: исполнитель «{}»", a.name));

@@ -287,6 +287,13 @@ fn sync_now(ui: &App, player: &Player) {
     let status = s.error.as_ref().map(|(e, _)| e.as_str()).unwrap_or(status);
     now.set_status(status.into());
     now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
+    // Кнопка «⇩» показывает, качается ли текущий трек и лежит ли он в кэше.
+    let (downloading, downloaded) = match &s.track {
+        Some(t) => (download::is_downloading(&t.id), offline::has(&t.id)),
+        None => (false, false),
+    };
+    now.set_downloading(downloading);
+    now.set_downloaded(downloaded);
     now.set_repeat(match s.repeat {
         Repeat::Off => 0,
         Repeat::All => 1,
@@ -993,11 +1000,21 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 show_toast(&ui, "Сейчас ничего не играет");
                 return;
             };
+            if offline::has(&track.id) {
+                show_toast(&ui, "Трек уже скачан");
+                return;
+            }
+            if download::is_downloading(&track.id) {
+                show_toast(&ui, "Трек уже скачивается");
+                return;
+            }
             let Some(api) = current_api() else {
                 show_toast(&ui, "Сначала войдите в аккаунт");
                 return;
             };
             log(format!("скачивание: «{}»", track.title));
+            // Кнопка сразу становится «…», не дожидаясь следующего тика.
+            ui.global::<Now>().set_downloading(true);
             download::start(ui.as_weak(), api, vec![track]);
         });
     }

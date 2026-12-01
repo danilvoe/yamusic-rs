@@ -13,12 +13,32 @@ use crate::save::save_track;
 use crate::sys;
 use slint::ComponentHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Идёт ли скачивание прямо сейчас.
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Просьба остановиться: выход из аккаунта или повторный запуск.
 static STOP: AtomicBool = AtomicBool::new(false);
+/// id трека, который качается прямо сейчас: по нему UI показывает прогресс.
+static CURRENT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Качается ли сейчас именно этот трек.
+pub fn is_downloading(id: &str) -> bool {
+    if !BUSY.load(Ordering::SeqCst) {
+        return false;
+    }
+    CURRENT
+        .lock()
+        .map(|slot| slot.as_deref() == Some(id))
+        .unwrap_or(false)
+}
+
+/// Запомнить трек в работе; `None` — скачивание закончилось.
+fn set_current(id: Option<&str>) {
+    if let Ok(mut slot) = CURRENT.lock() {
+        *slot = id.map(str::to_string);
+    }
+}
 
 pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
     if tracks.is_empty() {
@@ -32,6 +52,9 @@ pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
     // Lossless качаем, когда в настройках выбрано «Превосходное».
     let flac = api::QUALITY.load(Ordering::Relaxed) == 0;
     let total = tracks.len();
+    // Первый трек считаем текущим сразу: кнопка «⇩» не мигает, пока поток
+    // загрузки только стартует.
+    set_current(tracks.first().map(|t| t.id.as_str()));
     set_progress(&ui, true, &format!("Скачиваем {total}"));
     let worker_ui = ui.clone();
     let spawned = std::thread::Builder::new()
@@ -49,6 +72,7 @@ pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
                 if offline::has(&t.id) {
                     ok += 1;
                 } else {
+                    set_current(Some(&t.id));
                     match save_track(&api, &tmp, t, flac, &STOP).and_then(|file| offline::store(&file, &t.id)) {
                         Ok(path) => {
                             log(format!("скачивание: «{}» → {}", t.title, path.display()));
@@ -62,6 +86,7 @@ pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
                 }
                 set_progress(&worker_ui, true, &progress_text(ok + failed, total));
             }
+            set_current(None);
             BUSY.store(false, Ordering::SeqCst);
             let cancelled = STOP.load(Ordering::SeqCst);
             if cancelled {
@@ -78,6 +103,7 @@ pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
             finish_ui(&worker_ui, &text, !cancelled);
         });
     if spawned.is_err() {
+        set_current(None);
         BUSY.store(false, Ordering::SeqCst);
         show_on_ui(&ui, |ui| {
             ui.global::<crate::Downloads>().set_busy(false);
