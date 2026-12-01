@@ -22,6 +22,9 @@ mod client;
 #[path = "../../src/config.rs"]
 #[allow(dead_code)]
 mod config;
+#[path = "../../src/decode.rs"]
+#[allow(dead_code)]
+mod decode;
 #[path = "../../src/eq.rs"]
 #[allow(dead_code)]
 mod eq;

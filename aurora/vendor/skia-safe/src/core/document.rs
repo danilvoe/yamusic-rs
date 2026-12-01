@@ -1,3 +1,6 @@
+//! High-level API for creating a document-based [`crate::Canvas`], e.g. for PDF output; pages are
+//! created with [`crate::Document::begin_page()`].
+
 use std::{fmt, ptr};
 
 use skia_bindings::{self as sb, SkDocument, SkRefCntBase};
@@ -27,6 +30,8 @@ impl<State: fmt::Debug> fmt::Debug for Document<'_, State> {
 }
 
 pub mod state {
+    //! The state of a [`crate::Document`]: [`Open`] while pages may be added, [`OnPage`] while a
+    //! page is being drawn onto.
     use std::{fmt, ptr};
 
     use skia_bindings::SkCanvas;
@@ -49,10 +54,9 @@ pub mod state {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_struct("OnPage")
                 .field("page", &self.page)
-                .field(
-                    "canvas",
-                    Canvas::borrow_from_native(unsafe { self.canvas.as_ref() }),
-                )
+                .field("canvas", unsafe {
+                    Canvas::borrow_from_native(self.canvas.as_ptr())
+                })
                 .finish()
         }
     }
@@ -60,7 +64,7 @@ pub mod state {
 
 impl<State> Document<'_, State> {
     pub fn abort(mut self) {
-        unsafe { self.document.native_mut().abort() }
+        unsafe { sb::SkDocument_abort(self.document.native_ptr()) }
         drop(self)
     }
 }
@@ -89,7 +93,8 @@ impl<'a> Document<'a, state::Open> {
     ) -> Document<'a, state::OnPage> {
         let size = size.into();
         let canvas = unsafe {
-            self.document.native_mut().beginPage(
+            sb::SkDocument_beginPage(
+                self.document.native_ptr(),
                 size.width,
                 size.height,
                 content.native_ptr_or_null(),
@@ -111,7 +116,7 @@ impl<'a> Document<'a, state::Open> {
     /// This function consumes and drops the document.
     pub fn close(mut self) {
         unsafe {
-            self.document.native_mut().close();
+            sb::SkDocument_close(self.document.native_ptr());
         };
     }
 }
@@ -124,7 +129,7 @@ impl<'a> Document<'a, state::OnPage> {
 
     /// Borrows the canvas for the current page on the document.
     pub fn canvas(&mut self) -> &Canvas {
-        Canvas::borrow_from_native(unsafe { self.state.canvas.as_ref() })
+        unsafe { Canvas::borrow_from_native(self.state.canvas.as_ptr()) }
     }
 
     /// Ends the page.
@@ -133,7 +138,7 @@ impl<'a> Document<'a, state::OnPage> {
     /// contains the pages drawn so far.
     pub fn end_page(mut self) -> Document<'a> {
         unsafe {
-            self.document.native_mut().endPage();
+            sb::SkDocument_endPage(self.document.native_ptr());
         }
 
         Document {

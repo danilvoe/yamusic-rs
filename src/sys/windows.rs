@@ -29,6 +29,11 @@ fn handle(w: &slint::Window) -> isize {
     .unwrap_or(0)
 }
 
+/// Нулевой, пока окна нет.
+pub fn raw_handle(w: &slint::Window) -> HWND {
+    h(handle(w))
+}
+
 /// Окно уже создано: winit делает это не сразу после `show()`.
 pub fn created(w: &slint::Window) -> bool {
     handle(w) != 0
@@ -69,13 +74,14 @@ pub fn is_maximized(w: &slint::Window) -> bool {
 /// Мини-плееру не нужны Snap, разворачивание и системные края изменения размера.
 /// Меняем и флаги winit, и уже созданное окно, чтобы следующая смена свойств их не вернула.
 pub fn set_mini_mode(w: &slint::Window, mini: bool) {
-    use slint::winit_030::{winit::window::WindowButtons, WinitWindowAccessor};
+    use slint::winit_030::{winit::{platform::windows::WindowExtWindows, window::WindowButtons}, WinitWindowAccessor};
     w.with_winit_window(|ww| {
         if mini {
             ww.set_maximized(false);
         }
         ww.set_resizable(!mini);
         ww.set_enabled_buttons(if mini { WindowButtons::CLOSE | WindowButtons::MINIMIZE } else { WindowButtons::all() });
+        ww.set_skip_taskbar(mini);
     });
     let hwnd = handle(w);
     if hwnd == 0 {
@@ -141,6 +147,21 @@ pub fn start_resize(w: &slint::Window, dir: i32) {
 /// Масштаб монитора, на котором окно.
 pub fn scale(w: &slint::Window) -> f32 {
     dpi_scale(handle(w))
+}
+
+/// Сколько логических пикселей даёт щелчок колёсика — как у Chromium оригинала
+/// (`WebMouseWheelEventBuilder`): 100/3 px на строку, строк за щелчок — из настройки Windows
+/// (по умолчанию 3, то есть 100 px), по горизонтали — знаков за щелчок (по умолчанию 1).
+/// `None` при настройке «на один экран»: Chromium тогда листает страницами, здесь шаг остаётся
+/// шагом Slint.
+pub fn wheel_px(horizontal: bool) -> Option<f32> {
+    let (action, default) = if horizontal { (SPI_GETWHEELSCROLLCHARS, 1) } else { (SPI_GETWHEELSCROLLLINES, 3) };
+    let mut n: u32 = default;
+    if unsafe { SystemParametersInfoW(action, 0, &mut n as *mut u32 as *mut c_void, 0) } == 0 {
+        n = default;
+    }
+    // WHEEL_PAGESCROLL
+    (n != u32::MAX).then(|| n as f32 * 100.0 / 3.0)
 }
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -332,10 +353,37 @@ pub fn release_memory() {
     trim_memory();
 }
 
+/// Предпочитаемые языки интерфейса Windows по порядку («en-US», «ru-RU»): из них Chromium
+/// оригинала собирает `navigator.languages`.
+pub fn preferred_languages() -> Vec<String> {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut len) = (0u32, 0u32);
+    // SAFETY: сначала спрашиваем длину списка, потом даём буфер ровно такой длины.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, null_mut(), &mut len) == 0 || len == 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; len as usize];
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len) == 0 {
+            return Vec::new();
+        }
+        buf.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+}
+
 /// Светлая ли тема Windows для приложений.
 pub fn system_light_theme() -> bool {
+    light_theme("AppsUseLightTheme")
+}
+
+/// Тема панели задач и её миниатюр, она бывает не такой, как у окон.
+pub fn taskbar_light_theme() -> bool {
+    light_theme("SystemUsesLightTheme")
+}
+
+fn light_theme(name: &str) -> bool {
     let path = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let name = wide("AppsUseLightTheme");
+    let name = wide(name);
     let mut value: u32 = 1;
     let mut size = 4u32;
     unsafe {

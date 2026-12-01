@@ -1416,3 +1416,70 @@ audioresource/keepalive, звук и вход проверены на реаль
   замена дублей, проверки, выпуск. В `AURORA_FORK.md` — ссылка на план.
 - Merge не начат, код не менялся; уровень проверки — документация и чтение
   `upstream/main`.
+
+### Журнал (2026-12-01, merge upstream 1.1.11: конфликты и адаптация)
+
+- Worktree `/home/lifeteo/AuroraProject/yamusic-rs-merge-1.1.11`, ветка
+  `merge-upstream-1.1.11` от `aurora` (`44fe710`). Ветка `aurora` не менялась.
+- `git merge upstream/main` (`37a8026`): 64 изменённых файла, конфликты только
+  в `src/output.rs` (1 блок) и `src/player.rs` (2 блока) — как и планировалось.
+  `stream.rs` и `mpris.rs` прошли без конфликтов.
+- Разрешение: в `output.rs` взяты upstream `Tap`/`fill` и наша
+  `open_default()`; `NO_OUTPUT` оставлен в `player.rs`, как в апстриме. В
+  `load_track` офлайн-кэш (`Buf::local` + `Decoded::open`) стоит перед новым
+  путём с FLAC-фолбэком и докачкой. Итог `git diff upstream/main` по четырём
+  патченным файлам — 53 строки, ничего лишнего.
+- Версии: Slint 1.18.1 → 1.19.1 (`unstable-fontique-012`), `slint-build`
+  1.19, skia-safe 0.153.3 → 0.157.0 (vendor обновлён, PDF по-прежнему
+  выключен, `embed-freetype` сохранён), добавлен прямой `symphonia 0.5`
+  (mp3/aac/isomp4/flac), `decode` подключён через `#[path]`.
+- Сборка Skia на хосте упала на `bindgen 0.73.2`: он собран с `syn 3`, а
+  `prettyplease` внутри — с `syn 2`, несовпадение типов. `serde_derive`
+  требует `syn 3`, поэтому в `aurora/Cargo.lock` у `bindgen` вручную
+  выставлен `syn 2.0.119`; `cargo check --features skia` проходит стадию
+  bindgen, дальше упирается в отсутствие `libclang` на хосте.
+- Адаптация `aurora/`: `Cmd::Enqueue` теперь принимает `tracks: Vec<Track>`
+  (`track_menu.rs`), у `Album` появилось поле `about` (`nonmusic.rs`, тест),
+  неиспользуемый `NO_OUTPUT` удалён из `aurora/src/output.rs`,
+  `Activated::Card` в `home.rs`/`nonmusic.rs` завёрнут в `Box` из-за
+  `clippy::large_enum_variant`. `Shared` не менялся — UI переписывать не
+  пришлось.
+- Новые цели карточек из `landing::web_target`: `shelf` теперь открывает
+  «Мою полку» внутри приложения; `new-episodes` и `nm-category:` уходят в
+  браузер, как раньше. Вкладка «Моя полка» переведена на ванильный
+  `Api::bookshelf` (разделы «Недавно прослушано» и «Любимое»).
+- Проверено: `cargo check --all-targets` (software), `cargo clippy … -D
+  warnings` и `cargo test` — 82 теста; корневой `cargo check --all-targets` —
+  успешно (3m17s), добавлен `#[allow(dead_code)]` для `set_local_track` в
+  десктопной сборке.
+- Не проверено: сборка Skia 0.157 (нужен cross/Docker: на хосте нет
+  `libclang`), cross aarch64/armv7hl, RPM, запуск и регресс на устройстве,
+  поведение `Decoded` с `flac-mp4`. Merge не закоммичен; версия в spec и
+  `aurora/Cargo.toml` пока 1.1.9.
+
+### Журнал (2026-12-01, cross-сборка aarch64 после merge)
+
+- Первый прогон упал в Skia m157: `clang` 14 из образа не разбирает
+  function-level `target("arch=armv8-a+aes+crc")` из zlib, LLVM 14 не может
+  выбрать интринсик `llvm.aarch64.crc32b` («Cannot select»). В m153 там был
+  старый синтаксис `target("aes,crc")`, поэтому сборка проходила.
+- Обход: `SKIA_GN_ARGS='extra_cflags_c=["-UCRC32_ARMV8_CRC32"]'` — для C-файлов
+  Skia отключается ARM CRC-оптимизация zlib; C++-объекты не пересобираются.
+  Переменная добавлена в `build.sh` и в `passthrough` `Cross.toml` всех трёх
+  целей, причина записана в `AURORA_FORK.md`.
+- Повторная сборка `cross build --release --target aarch64-unknown-linux-gnu`
+  с sysroot AuroraOS-5.2.1.110: успешно за 3m48s (с учётом пересборки C-файлов
+  Skia). Бинарник 21 МБ, stripped,
+  sha256 `addd877962aa57075e6093b7842afbe6e83a99af9a6d7561f7fa11502c2d7624`.
+- `NEEDED`: `libstdc++.so.6`, `libfontconfig.so.1`, `libdbus-1.so.3`,
+  `libgcc_s.so.1`, `libm.so.6`, `libc.so.6`, `ld-linux-aarch64.so.1`;
+  `RPATH=/usr/share/ru.lifeteo.yamusicrs/lib`. `libfreetype` не требуется —
+  Skia собрана с `embed-freetype`.
+- Не проверено: запуск бинарника (нужно устройство), armv7hl, RPM, подпись,
+  валидатор.
+
+- armv7hl: `cross build --release --target armv7-unknown-linux-gnueabihf` с
+  sysroot AuroraOS-5.2.1.110, тот же `SKIA_GN_ARGS`; успешно за 5m57s.
+  Бинарник 19 МБ, armhf, sha256
+  `458c516285b017ce3000e87912971d9636d65c4c3433553e425db961c93127b0`;
+  `NEEDED` тот же набор разрешённых библиотек.

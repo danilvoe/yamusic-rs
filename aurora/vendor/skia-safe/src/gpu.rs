@@ -1,3 +1,7 @@
+//! GPU support for Skia: the Ganesh ([`crate::gpu::ganesh`]) and Graphite backends,
+//! their backend-specific APIs (D3D, GL, Metal, Vulkan), and the backend-agnostic GPU types
+//! shared between them.
+
 #[cfg(all(feature = "ganesh", feature = "d3d"))]
 pub mod d3d;
 #[cfg(feature = "ganesh")]
@@ -17,10 +21,16 @@ pub mod vk;
 #[cfg(feature = "ganesh")]
 pub use ganesh::{
     BackendAPI, BackendFormat, BackendRenderTarget, BackendSemaphore, BackendTexture,
-    DirectContext, DirectContextId, DriverBugWorkarounds, FlushInfo, PurgeResourceOptions,
-    RecordingContext, SemaphoresSubmitted, SubmitInfo, SurfaceOrigin, SyncCpu,
-    YUVABackendTextureInfo, YUVABackendTextures, context_options::ContextOptions, images,
+    DirectContext, DirectContextId, DriverBugWorkarounds, FlushError, FlushInfo,
+    PurgeResourceOptions, RecordingContext, SemaphoresSubmitted, SubmitInfo, SurfaceOrigin,
+    SyncCpu, YUVABackendTextureInfo, YUVABackendTextures, context_options::ContextOptions, images,
+    meshes,
 };
+
+// Not part of the public API: the flush methods report a failure as a `FlushError` instead, so
+// the native result stays an implementation detail of those methods.
+#[cfg(feature = "ganesh")]
+pub(crate) use ganesh::FlushResult;
 
 #[cfg(any(feature = "ganesh", feature = "graphite"))]
 pub use mutable_texture_state::*;
@@ -29,11 +39,13 @@ pub use types::*;
 
 #[cfg(all(feature = "ganesh", feature = "metal"))]
 pub mod mtl {
+    //! Metal backend re-exports for the [`crate::gpu::ganesh::mtl`] backend.
     pub use super::ganesh::mtl::{BackendContext, types::*};
 }
 
 #[cfg(feature = "ganesh")]
 pub mod surfaces {
+    //! GPU surface creation functions for the Ganesh backends.
     #[cfg(feature = "metal")]
     pub use super::ganesh::mtl::surface_metal::*;
     pub use super::ganesh::surface_ganesh::*;
@@ -41,6 +53,8 @@ pub mod surfaces {
 
 #[cfg(feature = "ganesh")]
 pub mod backend_formats {
+    //! Helpers for constructing and querying [`crate::gpu::BackendFormat`] across the Ganesh
+    //! backends (D3D, GL, Metal, Vulkan).
     #[cfg(feature = "d3d")]
     pub use super::ganesh::d3d::backend_formats::*;
     #[cfg(feature = "gl")]
@@ -53,6 +67,8 @@ pub mod backend_formats {
 
 #[cfg(feature = "ganesh")]
 pub mod backend_textures {
+    //! Helpers for constructing and querying [`crate::gpu::BackendTexture`] across the Ganesh
+    //! backends (D3D, GL, Metal, Vulkan).
     #[cfg(feature = "d3d")]
     pub use super::ganesh::d3d::backend_textures::*;
     #[cfg(feature = "gl")]
@@ -65,6 +81,8 @@ pub mod backend_textures {
 
 #[cfg(feature = "ganesh")]
 pub mod backend_render_targets {
+    //! Helpers for constructing and querying [`crate::gpu::BackendRenderTarget`] across the Ganesh
+    //! backends (D3D, GL, Metal, Vulkan).
     #[cfg(feature = "d3d")]
     pub use super::ganesh::d3d::backend_render_targets::*;
     #[cfg(feature = "gl")]
@@ -77,6 +95,8 @@ pub mod backend_render_targets {
 
 #[cfg(feature = "ganesh")]
 pub mod backend_semaphores {
+    //! Helpers for constructing and querying [`crate::gpu::BackendSemaphore`] across the Ganesh
+    //! backends (D3D and Vulkan).
     #[cfg(feature = "d3d")]
     pub use super::ganesh::d3d::backend_semaphores::*;
     #[cfg(feature = "vulkan")]
@@ -85,6 +105,8 @@ pub mod backend_semaphores {
 
 #[cfg(feature = "ganesh")]
 pub mod direct_contexts {
+    //! Creates a [`crate::gpu::DirectContext`] for each of the Ganesh backends (D3D, GL, Metal,
+    //! Vulkan).
     #[cfg(feature = "d3d")]
     pub use super::ganesh::d3d::direct_contexts::*;
     #[cfg(feature = "gl")]
@@ -97,6 +119,7 @@ pub mod direct_contexts {
 
 #[cfg(all(feature = "ganesh", feature = "gl"))]
 pub mod interfaces {
+    //! Creates the platform-specific GL [`crate::gpu::gl::Interface`] used to make OpenGL calls.
     #[cfg(feature = "egl")]
     pub use super::ganesh::gl::make_egl_interface::interfaces::*;
     #[cfg(target_os = "ios")]

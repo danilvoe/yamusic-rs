@@ -1,4 +1,5 @@
 pub mod backend_formats {
+    //! GL-specific helpers for constructing and querying [`crate::gpu::BackendFormat`].
     use skia_bindings as sb;
 
     use crate::{
@@ -28,6 +29,7 @@ pub mod backend_formats {
 }
 
 pub mod backend_textures {
+    //! GL-specific helpers for constructing and querying [`crate::gpu::BackendTexture`].
     use skia_bindings as sb;
 
     use crate::{
@@ -65,11 +67,12 @@ pub mod backend_textures {
     }
 
     pub fn gl_texture_parameters_modified(texture: &mut BackendTexture) {
-        unsafe { sb::C_GrBackendTextures_GLTextureParametersModified(texture.native_mut()) }
+        unsafe { sb::C_GrBackendTextures_GLTextureParametersModified(texture.native_ptr()) }
     }
 }
 
 pub mod backend_render_targets {
+    //! GL-specific helpers for constructing and querying [`crate::gpu::BackendRenderTarget`].
     use skia_bindings as sb;
 
     use crate::{

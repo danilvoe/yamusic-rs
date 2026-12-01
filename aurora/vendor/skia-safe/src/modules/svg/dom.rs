@@ -56,7 +56,7 @@ impl Dom {
         resource_provider: impl Into<NativeResourceProvider>,
     ) -> Result<Self, LoadError> {
         let mut reader = RustStream::new(&mut reader);
-        let stream = reader.stream_mut();
+        let stream = reader.stream_ptr();
         let resource_provider = resource_provider.into();
 
         let out = unsafe { sb::C_SkSVGDOM_MakeFromStream(stream, resource_provider.into_ptr()) };
@@ -87,6 +87,7 @@ impl Dom {
         Self::from_ptr(out).ok_or(LoadError)
     }
 
+    /// Returns the root (outermost) SVG element.
     pub fn root(&self) -> Svg {
         unsafe {
             Svg::from_unshared_ptr(sb::C_SkSVGDOM_getRoot(self.native()) as *mut _)
@@ -99,9 +100,16 @@ impl Dom {
         #[cfg(all(feature = "embed-icudtl", feature = "textlayout"))]
         crate::icu::init();
 
-        unsafe { sb::SkSVGDOM::render(self.native() as &_, canvas.native_mut()) }
+        unsafe { sb::SkSVGDOM::render(self.native() as &_, canvas.native_ptr()) }
     }
 
+    /// Specify a "container size" for the SVG dom.
+    ///
+    /// This is used to resolve the initial viewport when the root SVG width/height are specified
+    /// in relative units.
+    ///
+    /// If the root dimensions are in absolute units, then the container size has no effect since
+    /// the initial viewport is fixed.
     pub fn set_container_size(&mut self, size: impl Into<Size>) {
         let size = size.into();
         unsafe { sb::C_SkSVGDOM_setContainerSize(self.native_mut(), size.native()) }

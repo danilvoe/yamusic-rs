@@ -91,6 +91,11 @@ EOF
     # бинарь с glibc 2.39 запускается в контейнере с glibc 2.31 и падает.
     TARGET_DIR="${ROOT}/target-cross-${ARCH}"
     export CARGO_TARGET_DIR="$TARGET_DIR"
+    # clang 14 из образа не разбирает function-level target("arch=…+crc"),
+    # которым zlib в Skia m157 включает ARM CRC: LLVM падает на интринсике
+    # crc32. Для C-файлов Skia отключаем определяющий его макрос; на скорость
+    # приложения это не влияет, а C++-объекты пересобирать не нужно.
+    export SKIA_GN_ARGS='extra_cflags_c=["-UCRC32_ARMV8_CRC32"]'
     PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
     PKG_CONFIG_PATH="${CROSS_PC}/pkgconfig:$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/lib64/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
     cross build --release --target "$TARGET"

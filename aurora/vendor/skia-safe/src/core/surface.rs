@@ -1,16 +1,27 @@
+//! Describes a drawing destination: a [`Surface`] manages the pixels or GPU resources that a
+//! [`crate::Canvas`] draws into.
+
 use std::{fmt, ptr};
 
 use skia_bindings::{self as sb, SkRefCntBase, SkSurface};
 
+use crate::gpu;
+use crate::image::read_pixels_callback;
+use crate::prelude::*;
 use crate::{
-    Bitmap, Canvas, IPoint, IRect, ISize, Image, ImageInfo, Paint, Pixmap, Point, SamplingOptions,
-    SurfaceProps, gpu, prelude::*,
+    Bitmap, Canvas, ColorSpace, IPoint, IRect, ISize, Image, ImageInfo, Paint, Pixmap, Point,
+    SamplingOptions, SurfaceProps, YUVColorSpace,
 };
 
+pub use crate::image::{AsyncReadResult, RescaleGamma, RescaleMode};
+
 pub mod surfaces {
+    //! Factory functions for creating [`crate::Surface`]s, e.g. raster, null, and GPU-backed
+    //! surfaces.
     use skia_bindings::{self as sb};
 
-    use crate::{ISize, ImageInfo, Surface, SurfaceProps, prelude::*};
+    use crate::prelude::*;
+    use crate::{ISize, ImageInfo, Surface, SurfaceProps};
 
     pub use sb::SkSurfaces_BackendSurfaceAccess as BackendSurfaceAccess;
     variant_name!(BackendSurfaceAccess::Present);
@@ -24,7 +35,7 @@ pub mod surfaces {
     ///
     /// Returns: [`Surface`] if width and height are positive; otherwise, `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_MakeNull>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_MakeNull>
     pub fn null(size: impl Into<ISize>) -> Option<Surface> {
         let size = size.into();
         Surface::from_ptr(unsafe { sb::C_SkSurfaces_Null(size.width, size.height) })
@@ -147,7 +158,7 @@ variant_name!(BackendHandleAccess::FlushWrite);
 /// [`Surface`] is responsible for managing the pixels that a canvas draws into. The pixels can be
 /// allocated either in CPU memory (a raster surface) or on the GPU (a `RenderTarget` surface).
 /// [`Surface`] takes care of allocating a [`Canvas`] that will draw into the surface. Call
-/// `surface_get_canvas()` to use that canvas (but don't delete it, it is owned by the surface).
+/// [`Surface::canvas()`] to use that canvas (but don't delete it, it is owned by the surface).
 /// [`Surface`] always has non-zero dimensions. If there is a request for a new surface, and either
 /// of the requested dimensions are zero, then `None` will be returned.
 pub type Surface = RCHandle<SkSurface>;
@@ -262,7 +273,6 @@ impl Surface {
     ///
     /// Returns: [`Surface`] if width and height are positive; otherwise, `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_MakeNull>
     #[deprecated(since = "0.64.0", note = "use surfaces::null()")]
     pub fn new_null(size: impl Into<ISize>) -> Option<Self> {
         surfaces::null(size)
@@ -296,7 +306,7 @@ impl Surface {
     ///
     /// Returns: unique content identifier
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_notifyContentWillChange>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_notifyContentWillChange>
     pub fn generation_id(&mut self) -> u32 {
         unsafe { self.native_mut().generationID() }
     }
@@ -304,7 +314,7 @@ impl Surface {
     /// Notifies that [`Surface`] contents will be changed by code outside of Skia.
     /// Subsequent calls to [`Self::generation_id()`] return a different value.
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_notifyContentWillChange>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_notifyContentWillChange>
     pub fn notify_content_will_change(&mut self, mode: ContentChangeMode) -> &mut Self {
         unsafe { self.native_mut().notifyContentWillChange(mode) }
         self
@@ -341,7 +351,7 @@ impl Surface {
 
     // TODO: support variant with TextureReleaseProc and ReleaseContext
 
-    /// If the surface was made via [`Self::from_backend_texture`] then it's backing texture may be
+    /// If the surface was made via [`crate::gpu::ganesh::surface_ganesh::wrap_backend_texture()`] then it's backing texture may be
     /// substituted with a different texture. The contents of the previous backing texture are
     /// copied into the new texture. [`Canvas`] state is preserved. The original sample count is
     /// used. The [`gpu::BackendFormat`] and dimensions of replacement texture must match that of
@@ -356,7 +366,7 @@ impl Surface {
         self.replace_backend_texture_with_mode(backend_texture, origin, ContentChangeMode::Retain)
     }
 
-    /// If the surface was made via [`Self::from_backend_texture()`] then it's backing texture may be
+    /// If the surface was made via [`crate::gpu::ganesh::surface_ganesh::wrap_backend_texture()`] then it's backing texture may be
     /// substituted with a different texture. The contents of the previous backing texture are
     /// copied into the new texture. [`Canvas`] state is preserved. The original sample count is
     /// used. The [`gpu::BackendFormat`] and dimensions of replacement texture must match that of
@@ -388,10 +398,9 @@ impl Surface {
     ///
     /// Returns: drawing [`Canvas`] for [`Surface`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_getCanvas>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_getCanvas>
     pub fn canvas(&mut self) -> &Canvas {
-        let canvas_ref = unsafe { &*self.native_mut().getCanvas() };
-        Canvas::borrow_from_native(canvas_ref)
+        unsafe { Canvas::borrow_from_native(self.native_mut().getCanvas()) }
     }
 
     // TODO: capabilities()
@@ -410,7 +419,7 @@ impl Surface {
     ///
     /// Returns: compatible [`Surface`] or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_makeSurface>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_makeSurface>
     pub fn new_surface(&mut self, image_info: &ImageInfo) -> Option<Self> {
         Self::from_ptr(unsafe {
             sb::C_SkSurface_makeSurface(self.native_mut(), image_info.native())
@@ -432,7 +441,7 @@ impl Surface {
     ///
     /// Returns: [`Image`] initialized with [`Surface`] contents
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_makeImageSnapshot>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_makeImageSnapshot>
     pub fn image_snapshot(&mut self) -> Image {
         Image::from_ptr(unsafe {
             sb::C_SkSurface_makeImageSnapshot(self.native_mut(), ptr::null())
@@ -465,7 +474,7 @@ impl Surface {
     /// - If bounds does not intersect the surface, then this returns `None`.
     /// - If bounds == the surface, then this is the same as calling the no-parameter variant.
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_makeImageSnapshot_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_makeImageSnapshot_2>
     pub fn image_snapshot_with_bounds(&mut self, bounds: impl AsRef<IRect>) -> Option<Image> {
         Image::from_ptr(unsafe {
             sb::C_SkSurface_makeImageSnapshot(self.native_mut(), bounds.as_ref().native())
@@ -483,7 +492,7 @@ impl Surface {
     /// * `paint` - [`Paint`] containing [`crate::BlendMode`], [`crate::ColorFilter`], [`crate::ImageFilter`],
     ///                and so on; or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_draw>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_draw>
     pub fn draw(
         &mut self,
         canvas: &Canvas,
@@ -495,7 +504,7 @@ impl Surface {
         let sampling = sampling.into();
         unsafe {
             self.native_mut().draw(
-                canvas.native_mut(),
+                canvas.native_ptr(),
                 offset.x,
                 offset.y,
                 sampling.native(),
@@ -504,6 +513,13 @@ impl Surface {
         }
     }
 
+    /// Copies [`Surface`] pixel address, row bytes, and [`ImageInfo`] to [`Pixmap`], if address
+    /// is available, and returns `Some(Pixmap)`. If pixel address is not available, return `None`
+    /// and leave [`Pixmap`] unchanged.
+    ///
+    /// pixmap contents become invalid on any future change to [`Surface`].
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_peekPixels>
     pub fn peek_pixels(&mut self) -> Option<Pixmap> {
         let mut pm = Pixmap::default();
         unsafe { self.native_mut().peekPixels(pm.native_mut()) }.then_some(pm)
@@ -514,9 +530,10 @@ impl Surface {
     /// Copies [`crate::Rect`] of pixels to dst.
     ///
     /// Source [`crate::Rect`] corners are (`src.x`, `src.y`) and [`Surface`] `(width(), height())`.
-    /// Destination [`crate::Rect`] corners are `(0, 0)` and `(dst.width(), dst.height())`.
+    /// Destination [`crate::Rect`] corners are `(0, 0)` and `(dst.width(), dst.
+    /// height())`.
     /// Copies each readable pixel intersecting both rectangles, without scaling,
-    /// converting to `dst_color_type()` and `dst_alpha_type()` if required.
+    /// converting to [`Pixmap::color_type()`] and [`Pixmap::alpha_type()`] if required.
     ///
     /// Pixels are readable when [`Surface`] is raster, or backed by a Ganesh GPU backend. Graphite
     /// has deprecated this API in favor of the equivalent asynchronous API on
@@ -541,7 +558,7 @@ impl Surface {
     ///
     /// Returns: `true` if pixels were copied
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_readPixels>    
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_readPixels>
     pub fn read_pixels_to_pixmap(&mut self, dst: &Pixmap, src: impl Into<IPoint>) -> bool {
         let src = src.into();
         unsafe { self.native_mut().readPixels(dst.native(), src.x, src.y) }
@@ -634,16 +651,156 @@ impl Surface {
     ///
     /// Returns: `true` if pixels were copied
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_readPixels_3>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_readPixels_3>
     pub fn read_pixels_to_bitmap(&mut self, bitmap: &Bitmap, src: impl Into<IPoint>) -> bool {
         let src = src.into();
         unsafe { self.native_mut().readPixels2(bitmap.native(), src.x, src.y) }
     }
 
-    // TODO: AsyncReadResult, RescaleGamma (m79, m86)
-    // TODO: wrap asyncRescaleAndReadPixels (m76, m79, m89)
-    // TODO: wrap asyncRescaleAndReadPixelsYUV420 (m77, m79, m89)
-    // TODO: wrap asyncRescaleAndReadPixelsYUVA420 (m117)
+    /// Makes surface pixel data available to caller, possibly asynchronously. It can also rescale
+    /// the surface pixels.
+    ///
+    /// Currently asynchronous reads are only supported in the Ganesh GPU backend and only when the
+    /// underlying 3D API supports transfer buffers and CPU/GPU synchronization primitives. In all
+    /// other cases this operates synchronously.
+    ///
+    /// For the Graphite backend this API has been deprecated in favor of the equivalent API
+    /// on `skgpu::graphite::Context`.
+    ///
+    /// Data is read from the source sub-rectangle, is optionally converted to a linear gamma, is
+    /// rescaled to the size indicated by `info`, is then converted to the color space, color type,
+    /// and alpha type of `info`. A `src_rect` that is not contained by the bounds of the surface
+    /// causes failure.
+    ///
+    /// When the pixel data is ready the caller's `callback` is called with a
+    /// [`AsyncReadResult`] containing pixel data in the requested color type, alpha type, and color
+    /// space. The [`AsyncReadResult`] will have [`AsyncReadResult::count()`] == 1. Upon failure the
+    /// callback is called with `None` for [`AsyncReadResult`]. For a GPU surface this flushes work
+    /// but a submit must occur to guarantee a finite time before the callback is called.
+    ///
+    /// The data is valid for the lifetime of [`AsyncReadResult`] with the exception that if the
+    /// [`Surface`] is GPU-backed the data is immediately invalidated if the context is abandoned
+    /// or destroyed.
+    ///
+    /// `callback` is called exactly once: before this function returns, from
+    /// [`crate::gpu::DirectContext::check_async_work_completion()`], or when the context is
+    /// dropped. A panic in `callback` aborts the process.
+    ///
+    /// - `info` info of the requested pixels
+    /// - `src_rect` subrectangle of surface to read
+    /// - `rescale_gamma` controls whether rescaling is done in the surface's gamma or whether
+    ///   the source data is transformed to a linear gamma before rescaling.
+    /// - `rescale_mode` controls the technique of the rescaling
+    /// - `callback` function to call with result of the read
+    pub fn async_rescale_and_read_pixels(
+        &mut self,
+        info: &ImageInfo,
+        src_rect: impl AsRef<IRect>,
+        rescale_gamma: RescaleGamma,
+        rescale_mode: RescaleMode,
+        callback: impl FnOnce(Option<AsyncReadResult>) + 'static,
+    ) {
+        let (callback, context) = read_pixels_callback(callback);
+        unsafe {
+            sb::C_SkSurface_asyncRescaleAndReadPixels(
+                self.native_mut(),
+                info.native(),
+                src_rect.as_ref().native(),
+                rescale_gamma,
+                rescale_mode,
+                callback,
+                context,
+            )
+        }
+    }
+
+    /// Similar to [`Self::async_rescale_and_read_pixels()`] but performs an additional conversion
+    /// to YUV. The RGB->YUV conversion is controlled by `yuv_color_space`. The YUV data is returned
+    /// as three planes ordered y, u, v. The u and v planes are half the width and height of the
+    /// resized rectangle. The y, u, and v values are single bytes. Currently this fails if
+    /// `dst_size` width and height are not even. A `src_rect` that is not contained by the bounds
+    /// of the surface causes failure.
+    ///
+    /// When the pixel data is ready the caller's `callback` is called with a
+    /// [`AsyncReadResult`] containing the planar data. The [`AsyncReadResult`] will have
+    /// [`AsyncReadResult::count()`] == 3. Upon failure the callback is called with `None` for
+    /// [`AsyncReadResult`]. For a GPU surface this flushes work but a submit must occur to
+    /// guarantee a finite time before the callback is called.
+    ///
+    /// The data is valid for the lifetime of [`AsyncReadResult`] with the exception that if the
+    /// [`Surface`] is GPU-backed the data is immediately invalidated if the context is abandoned
+    /// or destroyed.
+    ///
+    /// `callback` is called exactly once: before this function returns, from
+    /// [`crate::gpu::DirectContext::check_async_work_completion()`], or when the context is
+    /// dropped. A panic in `callback` aborts the process. Raster and Graphite surfaces do not
+    /// support this read and call back with `None`.
+    ///
+    /// - `yuv_color_space` The transformation from RGB to YUV. Applied to the resized image
+    ///   after it is converted to `dst_color_space`.
+    /// - `dst_color_space` The color space to convert the resized image to, after rescaling.
+    /// - `src_rect` The portion of the surface to rescale and convert to YUV planes.
+    /// - `dst_size` The size to rescale `src_rect` to
+    /// - `rescale_gamma` controls whether rescaling is done in the surface's gamma or whether
+    ///   the source data is transformed to a linear gamma before rescaling.
+    /// - `rescale_mode` controls the sampling technique of the rescaling
+    /// - `callback` function to call with the planar read result
+    #[allow(clippy::too_many_arguments)]
+    pub fn async_rescale_and_read_pixels_yuv420(
+        &mut self,
+        yuv_color_space: YUVColorSpace,
+        dst_color_space: impl Into<Option<ColorSpace>>,
+        src_rect: impl AsRef<IRect>,
+        dst_size: impl Into<ISize>,
+        rescale_gamma: RescaleGamma,
+        rescale_mode: RescaleMode,
+        callback: impl FnOnce(Option<AsyncReadResult>) + 'static,
+    ) {
+        let (callback, context) = read_pixels_callback(callback);
+        unsafe {
+            sb::C_SkSurface_asyncRescaleAndReadPixelsYUV420(
+                self.native_mut(),
+                yuv_color_space,
+                dst_color_space.into().into_ptr_or_null(),
+                src_rect.as_ref().native(),
+                dst_size.into().native(),
+                rescale_gamma,
+                rescale_mode,
+                callback,
+                context,
+            )
+        }
+    }
+
+    /// Identical to [`Self::async_rescale_and_read_pixels_yuv420()`] but a fourth plane is returned
+    /// in the [`AsyncReadResult`] passed to `callback`. The fourth plane contains the alpha chanel
+    /// at the same full resolution as the Y plane.
+    #[allow(clippy::too_many_arguments)]
+    pub fn async_rescale_and_read_pixels_yuva420(
+        &mut self,
+        yuv_color_space: YUVColorSpace,
+        dst_color_space: impl Into<Option<ColorSpace>>,
+        src_rect: impl AsRef<IRect>,
+        dst_size: impl Into<ISize>,
+        rescale_gamma: RescaleGamma,
+        rescale_mode: RescaleMode,
+        callback: impl FnOnce(Option<AsyncReadResult>) + 'static,
+    ) {
+        let (callback, context) = read_pixels_callback(callback);
+        unsafe {
+            sb::C_SkSurface_asyncRescaleAndReadPixelsYUVA420(
+                self.native_mut(),
+                yuv_color_space,
+                dst_color_space.into().into_ptr_or_null(),
+                src_rect.as_ref().native(),
+                dst_size.into().native(),
+                rescale_gamma,
+                rescale_mode,
+                callback,
+                context,
+            )
+        }
+    }
 
     /// Copies [`crate::Rect`] of pixels from the src [`Pixmap`] to the [`Surface`].
     ///
@@ -658,7 +815,7 @@ impl Surface {
     /// * `dst.x` - x-axis position relative to [`Surface`] to begin copy; may be negative
     /// * `dst.y` - y-axis position relative to [`Surface`] to begin copy; may be negative
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_writePixels>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_writePixels>
     pub fn write_pixels_from_pixmap(&mut self, src: &Pixmap, dst: impl Into<IPoint>) {
         let dst = dst.into();
         unsafe { self.native_mut().writePixels(src.native(), dst.x, dst.y) }
@@ -677,7 +834,7 @@ impl Surface {
     /// * `dst.x` - x-axis position relative to [`Surface`] to begin copy; may be negative
     /// * `dst.y` - y-axis position relative to [`Surface`] to begin copy; may be negative
     ///
-    /// example: <https://fiddle.skia.org/c/@Surface_writePixels_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Surface_writePixels_2>
     pub fn write_pixels_from_bitmap(&mut self, bitmap: &Bitmap, dst: impl Into<IPoint>) {
         let dst = dst.into();
         unsafe {
@@ -760,6 +917,60 @@ mod tests {
         .unwrap();
         let paint = Paint::default();
         surface.canvas().draw_circle((10, 10), 10.0, &paint);
+    }
+
+    #[test]
+    fn async_rescale_and_read_pixels_hands_the_result_to_the_callback() {
+        use crate::{AlphaType, Color, ColorType};
+        use std::{cell::RefCell, rc::Rc};
+
+        let mut surface = surfaces::raster_n32_premul((4, 4)).unwrap();
+        surface.canvas().clear(Color::RED);
+        let info = ImageInfo::new((2, 2), ColorType::RGBA8888, AlphaType::Premul, None);
+        let read = Rc::new(RefCell::new(None));
+
+        surface.async_rescale_and_read_pixels(
+            &info,
+            IRect::from_wh(4, 4),
+            RescaleGamma::Src,
+            RescaleMode::Nearest,
+            {
+                let read = read.clone();
+                move |result| {
+                    *read.borrow_mut() = result.map(|result| {
+                        let pixel = unsafe { *(result.data(0) as *const [u8; 4]) };
+                        (result.count(), pixel)
+                    })
+                }
+            },
+        );
+
+        assert_eq!(*read.borrow(), Some((1, [255, 0, 0, 255])));
+        assert_eq!(Rc::strong_count(&read), 1);
+    }
+
+    #[test]
+    fn async_rescale_and_read_pixels_yuv420_fails_on_raster_surface() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let mut surface = surfaces::raster_n32_premul((16, 16)).unwrap();
+        let results = Rc::new(RefCell::new(Vec::new()));
+
+        surface.async_rescale_and_read_pixels_yuv420(
+            YUVColorSpace::Rec709_Limited,
+            ColorSpace::new_srgb(),
+            IRect::from_wh(16, 16),
+            (16, 16),
+            RescaleGamma::Src,
+            RescaleMode::RepeatedCubic,
+            {
+                let results = results.clone();
+                move |result| results.borrow_mut().push(result.is_some())
+            },
+        );
+
+        assert_eq!(*results.borrow(), [false]);
+        assert_eq!(Rc::strong_count(&results), 1);
     }
 
     #[test]

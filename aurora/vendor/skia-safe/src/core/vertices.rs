@@ -1,3 +1,5 @@
+//! An immutable set of vertex data that can be used with [`crate::Canvas::draw_vertices()`].
+
 use crate::{Color, Point, Rect, prelude::*};
 use sb::SkNVRefCnt;
 use skia_bindings::{self as sb, SkPoint, SkVertices, SkVertices_Builder};
@@ -19,21 +21,22 @@ pub struct Bone {
 pub use skia_bindings::SkVertices_VertexMode as VertexMode;
 variant_name!(VertexMode::Triangles);
 
+/// An immutable set of vertex data that can be used with [`crate::Canvas::draw_vertices`].
 pub type Vertices = RCHandle<SkVertices>;
 unsafe_send_sync!(Vertices);
 require_base_type!(SkVertices, SkNVRefCnt);
 
 impl NativeRefCounted for SkVertices {
-    fn _ref(&self) {
-        unsafe { sb::C_SkVertices_ref(self) }
+    unsafe fn _ref(ptr: *const Self) {
+        unsafe { sb::C_SkVertices_ref(ptr) }
     }
 
-    fn _unref(&self) {
-        unsafe { sb::C_SkVertices_unref(self) }
+    unsafe fn _unref(ptr: *const Self) {
+        unsafe { sb::C_SkVertices_unref(ptr) }
     }
 
-    fn unique(&self) -> bool {
-        unsafe { sb::C_SkVertices_unique(self) }
+    unsafe fn unique(ptr: *const Self) -> bool {
+        unsafe { sb::C_SkVertices_unique(ptr) }
     }
 }
 
@@ -48,6 +51,13 @@ impl fmt::Debug for Vertices {
 }
 
 impl Vertices {
+    /// Creates vertices by copying the specified arrays. `indices` is ignored if empty.
+    ///
+    /// - `mode` vertex mode
+    /// - `positions` vertex positions
+    /// - `texs` texture coordinates
+    /// - `colors` vertex colors
+    /// - `indices` optional vertex indices
     pub fn new_copy(
         mode: VertexMode,
         positions: &[Point],
@@ -175,6 +185,7 @@ impl Vertices {
         unimplemented!("removed without replacement")
     }
 
+    /// Returns the approximate byte size of the vertices object.
     pub fn approximate_size(&self) -> usize {
         unsafe { self.native().approximateSize() }
     }
@@ -296,6 +307,8 @@ impl Builder {
         None
     }
 
+    /// Detaches the built vertices object. This consumes the builder, so it can only be called
+    /// once.
     pub fn detach(mut self) -> Vertices {
         Vertices::from_ptr(unsafe { sb::C_SkVertices_Builder_detach(self.native_mut()) }).unwrap()
     }

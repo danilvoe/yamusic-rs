@@ -29,6 +29,8 @@ pub struct Config {
     pub volume: f32,
     pub discord_enabled: bool,
     pub discord_app_id: String,
+    /// Версия RS, в которой спрятали карточку доната: в следующей она снова видна.
+    pub donate_hidden: String,
     /// system / light / dark
     pub theme: String,
     /// 0 превосходное, 1 оптимальное, 2 экономичное
@@ -40,6 +42,9 @@ pub struct Config {
     /// Язык интерфейса Яндекса: ru, en, uz, kk — уходит в Accept-Language.
     pub lang: String,
     pub navbar_collapsed: bool,
+    pub hide_nav_trends: bool,
+    pub hide_nav_concerts: bool,
+    pub hide_nav_nonmusic: bool,
     /// smooth — все анимации, lite — без анимаций и с урезанными кэшами.
     pub mode: String,
     /// Куда скачивать треки. Пусто — Музыка\Яндекс Музыка.
@@ -52,6 +57,8 @@ pub struct Config {
     pub hidden_blocks: Vec<HiddenBlock>,
     /// Раз в полчаса спрашивать GitHub о новой версии.
     pub check_updates: bool,
+    /// Открывать страницу релиза вместо установки обновления из приложения.
+    pub update_notify_only: bool,
     /// «Треки 18+» в меню профиля.
     pub allow_explicit: bool,
     /// Добавлять треки в конец плейлиста, а не в начало.
@@ -90,6 +97,7 @@ impl Default for Config {
             volume: 0.6,
             discord_enabled: true,
             discord_app_id: String::new(),
+            donate_hidden: String::new(),
             theme: "system".into(),
             quality: 0,
             eq_on: false,
@@ -98,12 +106,16 @@ impl Default for Config {
             eq_gains: [0.0; 10],
             lang: "ru".into(),
             navbar_collapsed: false,
+            hide_nav_trends: false,
+            hide_nav_concerts: false,
+            hide_nav_nonmusic: false,
             mode: "smooth".into(),
             download_dir: String::new(),
             download_flac: false,
             log_volume: false,
             hidden_blocks: Vec::new(),
             check_updates: true,
+            update_notify_only: false,
             allow_explicit: true,
             add_to_end: false,
             wave_motion: false,
@@ -272,6 +284,10 @@ pub fn log(msg: impl AsRef<str>) {
     let msg = msg.as_ref();
     #[cfg(debug_assertions)]
     eprintln!("{msg}");
+    // Тесты нарочно вызывают ошибки («Лайк не сохранился: offline»): настоящему журналу они не нужны.
+    if cfg!(test) {
+        return;
+    }
     let _ = std::fs::create_dir_all(dir());
     let path = dir().join("log.txt");
     if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {

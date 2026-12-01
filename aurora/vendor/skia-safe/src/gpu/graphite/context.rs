@@ -6,7 +6,7 @@ use super::{
     BackendTexture, InsertRecordingInfo, InsertStatus, Recorder, RecorderOptions, SubmitInfo,
 };
 use crate::prelude::*;
-use crate::{IPoint, ImageInfo, Surface};
+use crate::{IPoint, ImageInfo, Surface, gpu::MutableTextureState};
 
 // `skgpu::graphite::Context` is `final` with no base class and is handed out as
 // `std::unique_ptr<Context>` (Context::MakeMetal etc.). It is NOT ref-counted,
@@ -23,9 +23,9 @@ pub type Context = RefHandle<sb::skgpu_graphite_Context>;
 // non-`const` and so take `&mut self`, mirroring `DirectContext::submit`; only
 // `isDeviceLost() const` keeps `&self`.
 
-impl NativeDrop for sb::skgpu_graphite_Context {
-    fn drop(&mut self) {
-        unsafe { sb::C_Context_delete(self) }
+impl NativeDelete for sb::skgpu_graphite_Context {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_Context_delete(ptr) }
     }
 }
 
@@ -55,7 +55,7 @@ impl Context {
             }
         };
 
-        let recorder_ptr = unsafe { sb::C_Context_makeRecorder(self.native_mut(), options_ptr) };
+        let recorder_ptr = unsafe { sb::C_Context_makeRecorder(self.native_ptr(), options_ptr) };
         Recorder::from_ptr(recorder_ptr)
     }
 
@@ -68,7 +68,7 @@ impl Context {
     /// [`InsertStatus::Success`], or the specific failure reason (see the
     /// [`InsertStatus`] variants).
     pub fn insert_recording(&mut self, info: &InsertRecordingInfo<'_>) -> InsertStatus {
-        unsafe { sb::C_Context_insertRecording(self.native_mut(), info.native()) }
+        unsafe { sb::C_Context_insertRecording(self.native_ptr(), info.native()) }
     }
 
     /// Submit pending work to the GPU
@@ -88,7 +88,7 @@ impl Context {
             }
         };
 
-        unsafe { sb::C_Context_submit(self.native_mut(), info_ptr) }
+        unsafe { sb::C_Context_submit(self.native_ptr(), info_ptr) }
     }
 
     /// Submit pending work and block until it has completed on the GPU.
@@ -108,25 +108,39 @@ impl Context {
     /// `Context::checkAsyncWorkCompletion()` returns `void`. To wait for GPU
     /// completion, use [`submit_and_wait`](Self::submit_and_wait).
     pub fn check_async_work_completion(&mut self) {
-        unsafe { sb::C_Context_checkAsyncWorkCompletion(self.native_mut()) }
+        unsafe { sb::C_Context_checkAsyncWorkCompletion(self.native_ptr()) }
     }
 
-    /// Delete a backend texture that was created through this context
+    /// Called to delete the passed in [`BackendTexture`]. This should only be called if the
+    /// [`BackendTexture`] was created by calling `Recorder::createBackendTexture` on a [`Recorder`]
+    /// created from this [`Context`]. If the [`BackendTexture`] is not valid or does not match the
+    /// [`crate::gpu::BackendApi`] of the [`Context`] then nothing happens.
     ///
-    /// # Arguments
-    /// - `texture` - The backend texture to delete
+    /// Otherwise this will delete/release the backend object that is wrapped in the
+    /// [`BackendTexture`]. The [`BackendTexture`] will be reset to an invalid state and should not
+    /// be used again.
     pub fn delete_backend_texture(&mut self, texture: &BackendTexture) {
         unsafe {
-            sb::C_Context_deleteBackendTexture(self.native_mut(), texture.native());
+            sb::C_Context_deleteBackendTexture(self.native_ptr(), texture.native());
         }
     }
 
-    /// Check if the GPU device has been lost
-    ///
-    /// # Returns
-    /// `true` if the device is lost and the context is unusable
+    /// Returns true if the backend-specific context has gotten into an unrecoverable, lost state
+    /// (e.g. if we've gotten a `VK_ERROR_DEVICE_LOST` in the Vulkan backend).
     pub fn is_device_lost(&self) -> bool {
         unsafe { sb::C_Context_isDeviceLost(self.native()) }
+    }
+
+    /// Updates the backend texture's mutable state (e.g. Vulkan layout and queue family index)
+    /// and records the necessary barriers/transitions on the active command buffer.
+    pub fn set_mutable_state(
+        &mut self,
+        texture: &BackendTexture,
+        state: &MutableTextureState,
+    ) -> bool {
+        unsafe {
+            sb::C_Context_setMutableState(self.native_ptr(), texture.native(), state.native())
+        }
     }
 
     /// Synchronously read pixels from a Graphite-backed `surface`.
@@ -183,7 +197,7 @@ impl Context {
 
         unsafe {
             sb::C_Context_readPixels(
-                self.native_mut(),
+                self.native_ptr(),
                 surface.native_mut(),
                 dst_info.native(),
                 dst_pixels.as_mut_ptr() as *mut std::ffi::c_void,

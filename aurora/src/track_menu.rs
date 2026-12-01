@@ -120,12 +120,12 @@ pub fn action(id: &str) {
         }
         "next" => {
             log("меню трека: играть следующим");
-            player.send(Cmd::Enqueue { track, next: true });
+            player.send(Cmd::Enqueue { tracks: vec![track], next: true });
             crate::show_toast(&ui, "Играет следующим");
         }
         "last" => {
             log("меню трека: в конец очереди");
-            player.send(Cmd::Enqueue { track, next: false });
+            player.send(Cmd::Enqueue { tracks: vec![track], next: false });
             crate::show_toast(&ui, "Добавлено в конец очереди");
         }
         "download" => {

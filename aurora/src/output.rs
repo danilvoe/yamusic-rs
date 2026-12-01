@@ -19,8 +19,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-pub const NO_OUTPUT: &str = "Не открылся звуковой выход PulseAudio";
-
 /// `pa_stream_direction_t`: playback.
 const PA_STREAM_PLAYBACK: c_int = 1;
 /// `pa_sample_format_t`: signed 16-bit little-endian.

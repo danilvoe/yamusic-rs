@@ -10,7 +10,7 @@ dockerfile = "./Dockerfile.aarch64"
 # build.sh выставляет PKG_CONFIG_SYSROOT_DIR/PKG_CONFIG_PATH, а volumes монтирует
 # каталог sysroot в контейнер по тому же пути.
 [target.aarch64-unknown-linux-gnu.env]
-passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR"]
+passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR", "SKIA_GN_ARGS"]
 # Корень репозитория нужен, потому что aurora/ подключает ../src через #[path],
 # а cross монтирует только сам крейт.
 volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
@@ -21,7 +21,7 @@ volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
 dockerfile = "./Dockerfile.x86_64"
 
 [target.x86_64-unknown-linux-gnu.env]
-passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR"]
+passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR", "SKIA_GN_ARGS"]
 volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
 
 # armv7hl: свой multiarch-образ с armhf-тулчейном GCC 12 и заголовками
@@ -30,5 +30,5 @@ volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
 dockerfile = "./Dockerfile.armv7hl"
 
 [target.armv7-unknown-linux-gnueabihf.env]
-passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR"]
+passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR", "SKIA_GN_ARGS"]
 volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]

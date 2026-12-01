@@ -1,3 +1,4 @@
+//! Helpers for drawing strings with a [`crate::Font`] and [`crate::Paint`] (Skia's `SkTextUtils`).
 use skia_bindings::SkTextUtils;
 
 use crate::{Canvas, EncodedText, Font, Paint, Path, Point, prelude::*};
@@ -28,7 +29,7 @@ pub fn draw_text(
     let p = p.into();
     unsafe {
         SkTextUtils::Draw(
-            canvas.native_mut(),
+            canvas.native_ptr(),
             ptr,
             size,
             encoding.into_native(),

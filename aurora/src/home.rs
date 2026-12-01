@@ -218,7 +218,7 @@ pub fn activate(row: i32) {
             }
             Action::Card { section, index } => {
                 let card = st.sections.get(section)?.cards.get(index)?.clone();
-                Some((st.player.clone(), st.api.clone(), st.ui.clone(), Activated::Card(card)))
+                Some((st.player.clone(), st.api.clone(), st.ui.clone(), Activated::Card(Box::new(card))))
             }
         }
     });
@@ -238,7 +238,7 @@ pub fn activate(row: i32) {
 
 enum Activated {
     Track { title: String, tracks: Vec<Track>, index: usize },
-    Card(LCard),
+    Card(Box<LCard>),
 }
 
 fn play_list(player: &Player, source: Source, tracks: Vec<Track>, start: usize) {
@@ -368,6 +368,12 @@ fn card_action(api: &Arc<Api>, player: &Player, ui: &App, card: &LCard) {
             return;
         }
         _ => {}
+    }
+    // «Новые выпуски» и подкатегории подкастов: своего экрана пока нет —
+    // открываем страницу в браузере, как раньше с веб-ссылкой.
+    if let Some(url) = crate::nonmusic::web_page(target) {
+        crate::sys::open_url(&url);
+        return;
     }
     // tag:, concert: и незнакомые цели в этом срезе не открываются.
     log(format!("домашний блок: пока не поддержано ({target})"));

@@ -108,12 +108,20 @@ export component GridPage inherits Rectangle {
                 clicked => { App.create-playlist(); }
             }
         }
-        for c[i] in App.grid-cards: CardTile {
-            property <int> k: i + (App.grid-create ? 1 : 0);
-            x: pad + mod(k, flick.cols) * (flick.size + 24px);
-            y: flick.top + floor(k / flick.cols) * (flick.size + 112px);
+        // Карточки есть только у строк на экране.
+        property <length> row-h: size + 112px;
+        property <int> row-now: max(0, floor((-self.content-y - top) / row-h));
+        property <int> first: 0;
+        changed row-now => { self.first = self.row-now; }
+        property <int> before: App.grid-create ? 1 : 0;
+        for k in min(flick.n - flick.first * flick.cols, (ceil(flick.height / flick.row-h) + 1) * flick.cols): CardTile {
+            property <int> at: flick.first * flick.cols + k;
+            property <int> i: at - flick.before;
+            visible: i >= 0;
+            x: pad + mod(at, flick.cols) * (flick.size + 24px);
+            y: flick.top + floor(at / flick.cols) * flick.row-h;
             size: flick.size;
-            item: c;
+            item: App.grid-cards[i];
             clicked => { App.open-card("grid", i); }
         }
     }

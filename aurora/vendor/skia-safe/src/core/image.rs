@@ -1,10 +1,18 @@
+//! Describes a two dimensional array of pixels to draw. An [`Image`] is an immutable, thread-safe
+//! container for pixel data.
+
+use std::ffi::c_void;
+use std::{fmt, panic, process, ptr};
+
+use skia_bindings::{self as sb, SkImage, SkImage_AsyncReadResult, SkRefCntBase};
+
+use crate::gpu;
+use crate::prelude::*;
 use crate::{
     AlphaType, Bitmap, ColorSpace, ColorType, Data, EncodedImageFormat, IPoint, IRect, ISize,
     ImageFilter, ImageGenerator, ImageInfo, Matrix, Paint, Picture, Pixmap, Recorder,
-    SamplingOptions, Shader, SurfaceProps, TextureCompressionType, TileMode, gpu, prelude::*,
+    SamplingOptions, Shader, SurfaceProps, TextureCompressionType, TileMode, YUVColorSpace,
 };
-use skia_bindings::{self as sb, SkImage, SkRefCntBase};
-use std::{fmt, ptr};
 
 pub use super::CubicResampler;
 
@@ -15,6 +23,8 @@ pub use crate::TextureCompressionType as CompressionType;
 pub use images::BitDepth;
 
 pub mod images {
+    //! Factory functions for creating [`crate::Image`]s, e.g. from a [`crate::Bitmap`], compressed
+    //! data, or a [`crate::Picture`].
     use std::{mem, ptr};
 
     use skia_bindings as sb;
@@ -87,7 +97,7 @@ pub mod images {
     ///
     /// Returns: created [`Image`], or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_DeferredFromEncodedData>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_DeferredFromEncodedData>
     pub fn deferred_from_encoded_data(
         data: impl Into<Data>,
         alpha_type: impl Into<Option<AlphaType>>,
@@ -117,7 +127,7 @@ pub mod images {
     /// Returns: created [`Image`], or `None`
     pub fn deferred_from_generator(mut image_generator: ImageGenerator) -> Option<Image> {
         let image = Image::from_ptr(unsafe {
-            sb::C_SkImages_DeferredFromGenerator(image_generator.native_mut())
+            sb::C_SkImages_DeferredFromGenerator(image_generator.native_ptr())
         });
         mem::forget(image_generator);
         image
@@ -210,7 +220,7 @@ pub mod images {
     /// * `subset` - bounds of [`Image`] processed by filter
     /// * `clip_bounds` - expected bounds of filtered [`Image`]
     ///
-    /// Returns filtered SkImage, or `None`:
+    /// Returns filtered [`Image`], or `None`:
     /// * `out_subset` - storage for returned [`Image`] bounds
     /// * `offset` - storage for returned [`Image`] translation Returns: filtered [`Image`], or
     ///   `None`
@@ -251,6 +261,87 @@ pub mod images {
 pub use skia_bindings::SkImage_CachingHint as CachingHint;
 variant_name!(CachingHint::Allow);
 
+/// The result from [`Image::async_rescale_and_read_pixels()`] or
+/// [`Image::async_rescale_and_read_pixels_yuv420()`].
+///
+/// The data is valid for the lifetime of [`AsyncReadResult`], with the exception that if the
+/// source is GPU-backed, the data is immediately invalidated when the context is abandoned or
+/// dropped.
+pub type AsyncReadResult = RefHandle<SkImage_AsyncReadResult>;
+// Skia hands the result to clients that consume it on another thread: dropping it posts the
+// mapped GPU buffers to the owning context through a thread-safe message bus, and all accessors
+// are const. The data itself still dies with the GPU context (see `data()`).
+unsafe_send_sync!(AsyncReadResult);
+
+impl NativeDelete for SkImage_AsyncReadResult {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkImage_AsyncReadResult_delete(ptr) }
+    }
+}
+
+impl fmt::Debug for AsyncReadResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AsyncReadResult")
+            .field("count", &self.count())
+            .finish()
+    }
+}
+
+impl AsyncReadResult {
+    /// Returns how many planes of data are in the result. e.g. 3 for YUV data.
+    pub fn count(&self) -> usize {
+        unsafe { sb::C_SkImage_AsyncReadResult_count(self.native()) }
+            .try_into()
+            .unwrap()
+    }
+
+    /// Returns the raw pixel data for a given plane.
+    ///
+    /// It will be organized as per the dst [`ImageInfo`] passed in to the async read call.
+    ///
+    /// Clients may wish to create a [`Pixmap`] with this data using the dst [`ImageInfo`] and
+    /// [`Self::row_bytes()`].
+    ///
+    /// The pointer dangles once the GPU context that produced the result is abandoned or dropped.
+    pub fn data(&self, i: usize) -> *const c_void {
+        assert!(i < self.count());
+        unsafe { sb::C_SkImage_AsyncReadResult_data(self.native(), i.try_into().unwrap()) }
+    }
+
+    /// Returns how many bytes correspond to a single row of image data
+    pub fn row_bytes(&self, i: usize) -> usize {
+        assert!(i < self.count());
+        unsafe { sb::C_SkImage_AsyncReadResult_rowBytes(self.native(), i.try_into().unwrap()) }
+    }
+}
+
+/// Moves `callback` to the heap and returns the C callback and context that Skia's
+/// `ReadPixelsCallback` adapter invokes it with.
+pub(crate) fn read_pixels_callback<F: FnOnce(Option<AsyncReadResult>) + 'static>(
+    callback: F,
+) -> (sb::C_ReadPixelsCallback, *mut c_void) {
+    unsafe extern "C" fn call<F: FnOnce(Option<AsyncReadResult>)>(
+        context: *mut c_void,
+        result: *const SkImage_AsyncReadResult,
+    ) {
+        // Skia calls back exactly once, so the closure is reclaimed here.
+        let callback = unsafe { Box::from_raw(context as *mut F) };
+        let result = AsyncReadResult::from_ptr(result as *mut _);
+        if panic::catch_unwind(panic::AssertUnwindSafe(|| callback(result))).is_err() {
+            println!("Panic in FFI callback for `SkImage::ReadPixelsCallback`");
+            process::abort();
+        }
+    }
+
+    (Some(call::<F>), Box::into_raw(Box::new(callback)) as _)
+}
+
+pub use skia_bindings::SkImage_RescaleGamma as RescaleGamma;
+variant_name!(RescaleGamma::Linear);
+
+pub use skia_bindings::SkImage_RescaleMode as RescaleMode;
+variant_name!(RescaleMode::RepeatedCubic);
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[repr(C)]
 pub struct RequiredProperties {
@@ -267,7 +358,7 @@ native_transmutable!(sb::SkImage_RequiredProperties, RequiredProperties);
 /// storage as needed; for instance, an encoded [`Image`] may decode when drawn.
 ///
 /// [`Image`] width and height are greater than zero. Creating an [`Image`] with zero width
-/// or height returns [`Image`] equal to nullptr.
+/// or height returns [`Image`] equal to `None`.
 ///
 /// [`Image`] may be created from [`Bitmap`], [`Pixmap`], [`crate::Surface`], [`Picture`], encoded streams,
 /// GPU texture, YUV_ColorSpace data, or hardware buffer. Encoded streams supported
@@ -308,7 +399,7 @@ impl Image {
     /// each dimension fits in 29 bits;
     /// [`ColorType`] and [`AlphaType`] are valid, and [`ColorType`] is not [`ColorType::Unknown`];
     /// rowBytes are large enough to hold one row of pixels;
-    /// pixels is not nullptr, and contains enough data for [`Image`].
+    /// pixels is not `None`, and contains enough data for [`Image`].
     ///
     /// - `info`       contains width, height, [`AlphaType`], [`ColorType`], [`ColorSpace`]
     /// - `pixels`     address or pixel storage
@@ -339,7 +430,6 @@ impl Image {
     ///
     /// Returns: created [`Image`], or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_MakeFromBitmap>
     #[deprecated(since = "0.63.0", note = "use images::raster_from_bitmap()")]
     pub fn from_bitmap(bitmap: &Bitmap) -> Option<Image> {
         images::raster_from_bitmap(bitmap)
@@ -374,7 +464,7 @@ impl Image {
     /// If alphaType is `None`, the image's alpha type will be chosen automatically based on the
     /// image format. Transparent images will default to [`AlphaType::Premul`]. If alphaType contains
     /// [`AlphaType::Premul`] or [`AlphaType::Unpremul`], that alpha type will be used. Forcing opaque
-    /// (passing [`AlphaType::Opaque`]) is not allowed, and will return nullptr.
+    /// (passing [`AlphaType::Opaque`]) is not allowed, and will return `None`.
     ///
     /// This is similar to `decode_to_{raster,texture}`, but this method will attempt to defer the
     /// actual decode, while the `decode_to`... method explicitly decode and allocate the backend
@@ -386,7 +476,7 @@ impl Image {
     ///
     /// Returns: created [`Image`], or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_MakeFromEncoded>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_DeferredFromEncodedData>
     pub fn from_encoded_with_alpha_type(
         data: impl Into<Data>,
         alpha_type: impl Into<Option<AlphaType>>,
@@ -546,16 +636,16 @@ impl Image {
         self.image_info().height()
     }
 
-    /// Returns [`ISize`] `{ width(), height() }`.
+    /// Returns [`ISize`] `{ [`Image::width()`], [`Image::height()`] }`.
     ///
-    /// Returns: integral size of `width()` and `height()`
+    /// Returns: integral size of [`Image::width()`] and [`Image::height()`]
     pub fn dimensions(&self) -> ISize {
         self.image_info().dimensions()
     }
 
-    /// Returns [`IRect`] `{ 0, 0, width(), height() }`.
+    /// Returns [`IRect`] `{ 0, 0, [`Image::width()`], [`Image::height()`] }`.
     ///
-    /// Returns: integral rectangle from origin to `width()` and `height()`
+    /// Returns: integral rectangle from origin to [`Image::width()`] and [`Image::height()`]
     pub fn bounds(&self) -> IRect {
         self.image_info().bounds()
     }
@@ -576,7 +666,7 @@ impl Image {
     ///
     /// Returns: [`AlphaType`] in [`Image`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_alphaType>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_alphaType>
     pub fn alpha_type(&self) -> AlphaType {
         unsafe { self.native().alphaType() }
     }
@@ -585,7 +675,7 @@ impl Image {
     ///
     /// Returns: [`ColorType`] of [`Image`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_colorType>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_colorType>
     pub fn color_type(&self) -> ColorType {
         ColorType::from_native_c(unsafe { self.native().colorType() })
     }
@@ -602,7 +692,8 @@ impl Image {
     ///
     /// Returns: [`ColorSpace`] in [`Image`], or `None`, wrapped in a smart pointer
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_refColorSpace>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_colorSpace>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_refColorSpace>
     pub fn color_space(&self) -> Option<ColorSpace> {
         ColorSpace::from_unshared_ptr(unsafe { self.native().colorSpace() })
     }
@@ -612,7 +703,7 @@ impl Image {
     ///
     /// Returns: `true` if pixels represent a transparency mask
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_isAlphaOnly>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_isAlphaOnly>
     pub fn is_alpha_only(&self) -> bool {
         unsafe { self.native().isAlphaOnly() }
     }
@@ -688,7 +779,7 @@ impl Image {
     ///
     /// Returns: `true` if [`Image`] has direct access to pixels
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_peekPixels>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_peekPixels>
     pub fn peek_pixels(&self) -> Option<Pixmap> {
         let mut pixmap = Pixmap::default();
         unsafe { self.native().peekPixels(pixmap.native_mut()) }.then_some(pixmap)
@@ -699,7 +790,7 @@ impl Image {
     ///
     /// Returns: `true` if [`Image`] is a GPU texture
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_isTextureBacked>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_isTextureBacked>
     pub fn is_texture_backed(&self) -> bool {
         unsafe { sb::C_SkImage_isTextureBacked(self.native()) }
     }
@@ -711,8 +802,8 @@ impl Image {
     }
 
     /// Returns `true` if [`Image`] can be drawn on either raster surface or GPU surface.
-    /// If recorder is None, tests if SkImage draws on raster surface;
-    /// otherwise, tests if SkImage draws on the associated GPU surface.
+    /// If recorder is `None`, tests if [`Image`] draws on raster surface;
+    /// otherwise, tests if [`Image`] draws on the associated GPU surface.
     ///
     /// [`Image`] backed by GPU texture may become invalid if associated context is
     /// invalid. lazy image may be invalid and may not draw to raster surface or
@@ -722,7 +813,7 @@ impl Image {
     ///
     /// Returns: `true` if [`Image`] can be drawn
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_isValid>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_isValid>
     pub fn is_valid(&self, recorder: Option<&mut dyn Recorder>) -> bool {
         unsafe {
             sb::C_SkImage_isValid(
@@ -916,15 +1007,152 @@ impl Image {
         }
     }
 
-    // TODO:
-    // AsyncReadResult,
-    // ReadPixelsContext,
-    // ReadPixelsCallback,
-    // RescaleGamma,
-    // RescaleMode,
-    // asyncRescaleAndReadPixels,
-    // asyncRescaleAndReadPixelsYUV420,
-    // asyncRescaleAndReadPixelsYUVA420
+    /// Makes image pixel data available to caller, possibly asynchronously. It can also rescale
+    /// the image pixels.
+    ///
+    /// Currently asynchronous reads are only supported in the Ganesh GPU backend and only when the
+    /// underlying 3D API supports transfer buffers and CPU/GPU synchronization primitives. In all
+    /// other cases this operates synchronously.
+    ///
+    /// For the Graphite backend this API has been deprecated in favor of the equivalent API
+    /// on `skgpu::graphite::Context`.
+    ///
+    /// Data is read from the source sub-rectangle, is optionally converted to a linear gamma, is
+    /// rescaled to the size indicated by `info`, is then converted to the color space, color type,
+    /// and alpha type of `info`. A `src_rect` that is not contained by the bounds of the image
+    /// causes failure.
+    ///
+    /// When the pixel data is ready the caller's `callback` is called with a
+    /// [`AsyncReadResult`] containing pixel data in the requested color type, alpha type, and color
+    /// space. The [`AsyncReadResult`] will have [`AsyncReadResult::count()`] == 1. Upon failure the
+    /// callback is called with `None` for [`AsyncReadResult`]. For a GPU image this flushes work but
+    /// a submit must occur to guarantee a finite time before the callback is called.
+    ///
+    /// The data is valid for the lifetime of [`AsyncReadResult`] with the exception that if the
+    /// [`Image`] is GPU-backed the data is immediately invalidated if the context is abandoned or
+    /// destroyed.
+    ///
+    /// `callback` is called exactly once: before this function returns, from
+    /// [`crate::gpu::DirectContext::check_async_work_completion()`], or when the context is
+    /// dropped. A panic in `callback` aborts the process. `callback` must be [`Send`] because a
+    /// GPU-backed [`Image`] calls back on the thread of its context.
+    ///
+    /// - `info` info of the requested pixels
+    /// - `src_rect` subrectangle of image to read
+    /// - `rescale_gamma` controls whether rescaling is done in the image's gamma or whether
+    ///   the source data is transformed to a linear gamma before rescaling.
+    /// - `rescale_mode` controls the technique (and cost) of the rescaling
+    /// - `callback` function to call with result of the read
+    pub fn async_rescale_and_read_pixels(
+        &self,
+        info: &ImageInfo,
+        src_rect: impl AsRef<IRect>,
+        rescale_gamma: RescaleGamma,
+        rescale_mode: RescaleMode,
+        callback: impl FnOnce(Option<AsyncReadResult>) + Send + 'static,
+    ) {
+        let (callback, context) = read_pixels_callback(callback);
+        unsafe {
+            sb::C_SkImage_asyncRescaleAndReadPixels(
+                self.native(),
+                info.native(),
+                src_rect.as_ref().native(),
+                rescale_gamma,
+                rescale_mode,
+                callback,
+                context,
+            )
+        }
+    }
+
+    /// Similar to [`Self::async_rescale_and_read_pixels()`] but performs an additional conversion
+    /// to YUV. The RGB->YUV conversion is controlled by `yuv_color_space`. The YUV data is returned
+    /// as three planes ordered y, u, v. The u and v planes are half the width and height of the
+    /// resized rectangle. The y, u, and v values are single bytes. Currently this fails if
+    /// `dst_size` width and height are not even. A `src_rect` that is not contained by the bounds
+    /// of the image causes failure.
+    ///
+    /// When the pixel data is ready the caller's `callback` is called with a
+    /// [`AsyncReadResult`] containing the planar data. The [`AsyncReadResult`] will have
+    /// [`AsyncReadResult::count()`] == 3. Upon failure the callback is called with `None` for
+    /// [`AsyncReadResult`]. For a GPU image this flushes work but a submit must occur to guarantee
+    /// a finite time before the callback is called.
+    ///
+    /// The data is valid for the lifetime of [`AsyncReadResult`] with the exception that if the
+    /// [`Image`] is GPU-backed the data is immediately invalidated if the context is abandoned or
+    /// destroyed.
+    ///
+    /// `callback` is called exactly once: before this function returns, from
+    /// [`crate::gpu::DirectContext::check_async_work_completion()`], or when the context is
+    /// dropped. A panic in `callback` aborts the process. `callback` must be [`Send`] because a
+    /// GPU-backed [`Image`] calls back on the thread of its context. Raster and Graphite images do
+    /// not support this read and call back with `None`.
+    ///
+    /// - `yuv_color_space` The transformation from RGB to YUV. Applied to the resized image
+    ///   after it is converted to `dst_color_space`.
+    /// - `dst_color_space` The color space to convert the resized image to, after rescaling.
+    /// - `src_rect` The portion of the image to rescale and convert to YUV planes.
+    /// - `dst_size` The size to rescale `src_rect` to
+    /// - `rescale_gamma` controls whether rescaling is done in the image's gamma or whether
+    ///   the source data is transformed to a linear gamma before rescaling.
+    /// - `rescale_mode` controls the technique (and cost) of the rescaling
+    /// - `callback` function to call with the planar read result
+    #[allow(clippy::too_many_arguments)]
+    pub fn async_rescale_and_read_pixels_yuv420(
+        &self,
+        yuv_color_space: YUVColorSpace,
+        dst_color_space: impl Into<Option<ColorSpace>>,
+        src_rect: impl AsRef<IRect>,
+        dst_size: impl Into<ISize>,
+        rescale_gamma: RescaleGamma,
+        rescale_mode: RescaleMode,
+        callback: impl FnOnce(Option<AsyncReadResult>) + Send + 'static,
+    ) {
+        let (callback, context) = read_pixels_callback(callback);
+        unsafe {
+            sb::C_SkImage_asyncRescaleAndReadPixelsYUV420(
+                self.native(),
+                yuv_color_space,
+                dst_color_space.into().into_ptr_or_null(),
+                src_rect.as_ref().native(),
+                dst_size.into().native(),
+                rescale_gamma,
+                rescale_mode,
+                callback,
+                context,
+            )
+        }
+    }
+
+    /// Identical to [`Self::async_rescale_and_read_pixels_yuv420()`] but a fourth plane is returned
+    /// in the [`AsyncReadResult`] passed to `callback`. The fourth plane contains the alpha chanel
+    /// at the same full resolution as the Y plane.
+    #[allow(clippy::too_many_arguments)]
+    pub fn async_rescale_and_read_pixels_yuva420(
+        &self,
+        yuv_color_space: YUVColorSpace,
+        dst_color_space: impl Into<Option<ColorSpace>>,
+        src_rect: impl AsRef<IRect>,
+        dst_size: impl Into<ISize>,
+        rescale_gamma: RescaleGamma,
+        rescale_mode: RescaleMode,
+        callback: impl FnOnce(Option<AsyncReadResult>) + Send + 'static,
+    ) {
+        let (callback, context) = read_pixels_callback(callback);
+        unsafe {
+            sb::C_SkImage_asyncRescaleAndReadPixelsYUVA420(
+                self.native(),
+                yuv_color_space,
+                dst_color_space.into().into_ptr_or_null(),
+                src_rect.as_ref().native(),
+                dst_size.into().native(),
+                rescale_gamma,
+                rescale_mode,
+                callback,
+                context,
+            )
+        }
+    }
 
     /// Copies [`Image`] to dst, scaling pixels to fit `dst.width()` and `dst.height()`, and
     /// converting pixels to match `dst.color_type()` and `dst.alpha_type()`. Returns `true` if
@@ -991,7 +1219,6 @@ impl Image {
     ///
     /// Returns: encoded [`Image`], or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_encodeToData>
     #[deprecated(
         since = "0.63.0",
         note = "Support for encoding GPU backed images without a context was removed, use `encode_to_data_with_context` instead"
@@ -1012,7 +1239,7 @@ impl Image {
     ///
     /// Returns: encoded [`Image`], or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_refEncodedData>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_refEncodedData>
     pub fn encoded_data(&self) -> Option<Data> {
         Data::from_ptr_const(unsafe { sb::C_SkImage_refEncodedData(self.native()) })
     }
@@ -1112,7 +1339,6 @@ impl Image {
     ///
     /// Returns: raster image, lazy image, or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_makeNonTextureImage>
     #[deprecated(since = "0.64.0", note = "use make_non_texture_image()")]
     pub fn to_non_texture_image(&self) -> Option<Image> {
         Image::from_ptr(unsafe {
@@ -1128,7 +1354,7 @@ impl Image {
     ///
     /// Returns: raster image, lazy image, or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_makeNonTextureImage>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_makeNonTextureImage>
     pub fn make_non_texture_image<'a>(
         &self,
         context: impl Into<Option<&'a mut gpu::DirectContext>>,
@@ -1152,7 +1378,6 @@ impl Image {
     ///
     /// Returns: raster image, or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_makeRasterImage>
     #[deprecated(since = "0.64.0", note = "use make_raster_image()")]
     pub fn to_raster_image(&self, caching_hint: impl Into<Option<CachingHint>>) -> Option<Image> {
         let caching_hint = caching_hint.into().unwrap_or(CachingHint::Disallow);
@@ -1172,7 +1397,7 @@ impl Image {
     ///
     /// Returns: raster image, or `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_makeRasterImage>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_makeRasterImage>
     pub fn make_raster_image<'a>(
         &self,
         context: impl Into<Option<&'a mut gpu::DirectContext>>,
@@ -1230,8 +1455,8 @@ impl Image {
     ///
     /// Returns: `true` if [`Image`] is created as needed
     ///
-    /// example: <https://fiddle.skia.org/c/@Image_isLazyGenerated_a>
-    /// example: <https://fiddle.skia.org/c/@Image_isLazyGenerated_b>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_isLazyGenerated_a>
+    /// Example (C++): <https://fiddle.skia.org/c/@Image_isLazyGenerated_b>
     pub fn is_lazy_generated(&self) -> bool {
         unsafe { sb::C_SkImage_isLazyGenerated(self.native()) }
     }

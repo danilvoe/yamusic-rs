@@ -1,3 +1,4 @@
+//! Script-aware text shaping via Skia's `SkShaper`, producing [`crate::TextBlob`]s (see [`crate::Shaper`]).
 use std::{
     ffi::{CStr, CString},
     fmt,
@@ -24,9 +25,9 @@ pub use run_handler::RunHandler;
 pub type Shaper = RefHandle<SkShaper>;
 unsafe_send_sync!(Shaper);
 
-impl NativeDrop for SkShaper {
-    fn drop(&mut self) {
-        unsafe { sb::C_SkShaper_delete(self) }
+impl NativeDelete for SkShaper {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkShaper_delete(ptr) }
     }
 }
 
@@ -95,18 +96,21 @@ impl Shaper {
 pub use skia_bindings::SkShaper_Feature as Feature;
 
 pub trait RunIterator {
+    /// Set state to that of current run and move iterator to end of that run.
     fn consume(&mut self);
+    /// Offset to one past the last (utf8) element in the current run.
     fn end_of_current_run(&self) -> usize;
+    /// Return true if [`RunIterator::consume()`] should no longer be called.
     fn at_end(&self) -> bool;
 }
 
 impl<T> RunIterator for RefHandle<T>
 where
-    T: NativeDrop,
+    T: NativeDelete,
     T: NativeBase<SkShaper_RunIterator>,
 {
     fn consume(&mut self) {
-        unsafe { sb::C_SkShaper_RunIterator_consume(self.native_mut().base_mut()) }
+        unsafe { sb::C_SkShaper_RunIterator_consume(self.native_ptr().cast()) }
     }
 
     fn end_of_current_run(&self) -> usize {
@@ -122,9 +126,9 @@ pub type FontRunIterator = RefHandle<SkShaper_FontRunIterator>;
 
 impl NativeBase<SkShaper_RunIterator> for SkShaper_FontRunIterator {}
 
-impl NativeDrop for SkShaper_FontRunIterator {
-    fn drop(&mut self) {
-        unsafe { sb::C_SkShaper_RunIterator_delete(self.base_mut()) }
+impl NativeDelete for SkShaper_FontRunIterator {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkShaper_RunIterator_delete(ptr.cast()) }
     }
 }
 
@@ -178,9 +182,9 @@ pub type BiDiRunIterator = RefHandle<SkShaper_BiDiRunIterator>;
 
 impl NativeBase<SkShaper_RunIterator> for SkShaper_BiDiRunIterator {}
 
-impl NativeDrop for SkShaper_BiDiRunIterator {
-    fn drop(&mut self) {
-        unsafe { sb::C_SkShaper_RunIterator_delete(self.base_mut()) }
+impl NativeDelete for SkShaper_BiDiRunIterator {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkShaper_RunIterator_delete(ptr.cast()) }
     }
 }
 
@@ -193,6 +197,7 @@ impl fmt::Debug for BiDiRunIterator {
 }
 
 impl BiDiRunIterator {
+    /// The unicode bidi embedding level (even ltr, odd rtl).
     pub fn current_level(&self) -> u8 {
         unsafe { sb::C_SkShaper_BiDiRunIterator_currentLevel(self.native()) }
     }
@@ -228,9 +233,9 @@ pub type ScriptRunIterator = RefHandle<SkShaper_ScriptRunIterator>;
 
 impl NativeBase<SkShaper_RunIterator> for SkShaper_ScriptRunIterator {}
 
-impl NativeDrop for SkShaper_ScriptRunIterator {
-    fn drop(&mut self) {
-        unsafe { sb::C_SkShaper_RunIterator_delete(self.base_mut()) }
+impl NativeDelete for SkShaper_ScriptRunIterator {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkShaper_RunIterator_delete(ptr.cast()) }
     }
 }
 
@@ -243,6 +248,7 @@ impl fmt::Debug for ScriptRunIterator {
 }
 
 impl ScriptRunIterator {
+    /// Should be ISO 15924 codes.
     pub fn current_script(&self) -> FourByteTag {
         FourByteTag::from_native_c(unsafe {
             sb::C_SkShaper_ScriptRunIterator_currentScript(self.native())
@@ -288,9 +294,9 @@ pub type LanguageRunIterator = RefHandle<SkShaper_LanguageRunIterator>;
 
 impl NativeBase<SkShaper_RunIterator> for SkShaper_LanguageRunIterator {}
 
-impl NativeDrop for SkShaper_LanguageRunIterator {
-    fn drop(&mut self) {
-        unsafe { sb::C_SkShaper_RunIterator_delete(self.base_mut()) }
+impl NativeDelete for SkShaper_LanguageRunIterator {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkShaper_RunIterator_delete(ptr.cast()) }
     }
 }
 
@@ -303,6 +309,7 @@ impl fmt::Debug for LanguageRunIterator {
 }
 
 impl LanguageRunIterator {
+    /// Should be BCP-47; C locale names may also work.
     pub fn current_language(&self) -> &CStr {
         unsafe {
             CStr::from_ptr(sb::C_SkShaper_LanguageRunIterator_currentLanguage(
@@ -335,6 +342,7 @@ impl Shaper {
 }
 
 pub mod run_handler {
+    //! Callback interface that receives shaped runs (glyphs, positions, and advances) as text is shaped.
     use std::{ffi::CStr, ops::Range, slice};
 
     use skia_bindings::{SkShaper_RunHandler_Buffer, SkShaper_RunHandler_RunInfo};
@@ -342,11 +350,17 @@ pub mod run_handler {
     use crate::{Font, FourByteTag, GlyphId, Point, Vector, prelude::*};
 
     pub trait RunHandler {
+        /// Called when beginning a line.
         fn begin_line(&mut self);
+        /// Called once for each run in a line. Can compute baselines and offsets.
         fn run_info(&mut self, info: &RunInfo);
+        /// Called after all [`RunHandler::run_info()`] calls for a line.
         fn commit_run_info(&mut self);
+        /// Called for each run in a line after [`RunHandler::commit_run_info()`]. The buffer will be filled out.
         fn run_buffer(&mut self, info: &RunInfo) -> Buffer;
+        /// Called after each [`RunHandler::run_buffer()`] is filled out.
         fn commit_run_buffer(&mut self, info: &RunInfo);
+        /// Called when ending a line.
         fn commit_line(&mut self);
     }
 
@@ -384,10 +398,15 @@ pub mod run_handler {
 
     #[derive(Debug)]
     pub struct Buffer<'a> {
+        /// Required glyphs.
         pub glyphs: &'a mut [GlyphId],
+        /// Required positions. If [`Buffer::offsets`] is `None`, put `glyphs[i]` at `positions[i]`.
         pub positions: &'a mut [Point],
+        /// Optional offsets. If present, put `glyphs[i]` at `positions[i] + offsets[i]`.
         pub offsets: Option<&'a mut [Point]>,
+        /// Optional UTF-8 clusters. `clusters[i]` starts the run that produced `glyphs[i]`.
         pub clusters: Option<&'a mut [u32]>,
+        /// Offset to add to all positions.
         pub point: Point,
     }
 
@@ -524,10 +543,10 @@ impl Shaper {
                 self.native(),
                 bytes.as_ptr() as _,
                 bytes.len(),
-                font_run_iterator.native_mut(),
-                bidi_run_iterator.native_mut(),
-                script_run_iterator.native_mut(),
-                language_run_iterator.native_mut(),
+                font_run_iterator.native_ptr(),
+                bidi_run_iterator.native_ptr(),
+                script_run_iterator.native_ptr(),
+                language_run_iterator.native_ptr(),
                 width,
                 run_handler.as_native_run_handler(),
             )
@@ -554,13 +573,50 @@ impl Shaper {
                 self.native(),
                 bytes.as_ptr() as _,
                 bytes.len(),
-                font_run_iterator.native_mut(),
-                bidi_run_iterator.native_mut(),
-                script_run_iterator.native_mut(),
-                language_run_iterator.native_mut(),
+                font_run_iterator.native_ptr(),
+                bidi_run_iterator.native_ptr(),
+                script_run_iterator.native_ptr(),
+                language_run_iterator.native_ptr(),
                 features.as_ptr(),
                 features.len(),
                 width,
+                run_handler.as_native_run_handler(),
+            )
+        }
+    }
+
+    /// Shapes text using the new `SkShaper::Options`-based API, which supports
+    /// glyph tracking (letter spacing) in addition to the width available for
+    /// horizontal layout.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_with_iterators_and_features_and_options<'a, 'b: 'a>(
+        &self,
+        utf8: &str,
+        font_run_iterator: &mut FontRunIterator,
+        bidi_run_iterator: &mut BiDiRunIterator,
+        script_run_iterator: &mut ScriptRunIterator,
+        language_run_iterator: &mut LanguageRunIterator,
+        features: &[Feature],
+        width: scalar,
+        tracking: scalar,
+        run_handler: &'b mut impl AsRunHandler<'a>,
+    ) {
+        let mut run_handler = run_handler.as_run_handler();
+
+        let bytes = utf8.as_bytes();
+        unsafe {
+            sb::C_SkShaper_shape4(
+                self.native(),
+                bytes.as_ptr() as _,
+                bytes.len(),
+                font_run_iterator.native_ptr(),
+                bidi_run_iterator.native_ptr(),
+                script_run_iterator.native_ptr(),
+                language_run_iterator.native_ptr(),
+                features.as_ptr(),
+                features.len(),
+                width,
+                tracking,
                 run_handler.as_native_run_handler(),
             )
         }
@@ -640,16 +696,19 @@ mod rust_run_handler {
     }
 }
 
+/// Helper for shaping text directly into a [`TextBlob`].
 #[repr(transparent)]
 #[derive(Debug)]
 pub struct TextBlobBuilderRunHandler<'text>(SkTextBlobBuilderRunHandler, PhantomData<&'text str>);
-
 impl NativeAccess for TextBlobBuilderRunHandler<'_> {
     type Native = SkTextBlobBuilderRunHandler;
 
     fn native(&self) -> &SkTextBlobBuilderRunHandler {
         &self.0
     }
+}
+
+impl NativeAccessMut for TextBlobBuilderRunHandler<'_> {
     fn native_mut(&mut self) -> &mut SkTextBlobBuilderRunHandler {
         &mut self.0
     }
@@ -759,6 +818,7 @@ pub(crate) mod shapers {
     }
 
     pub mod primitive {
+        //! A trivial text shaper and run iterators that do not depend on external shaping libraries.
         use skia_bindings as sb;
 
         use crate::shaper::{BiDiRunIterator, ScriptRunIterator, Shaper};
@@ -784,6 +844,7 @@ pub(crate) mod shapers {
 }
 
 pub mod icu {
+    //! Initialization support for International Components for Unicode (ICU), required by some text shapers.
     /// On Windows, and if the default feature "embed-icudtl" is _not_ set, this function writes the
     /// file `icudtl.dat` into the current executable's directory making sure that it's available
     /// when text shaping is used in Skia.

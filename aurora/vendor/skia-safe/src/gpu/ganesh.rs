@@ -1,3 +1,6 @@
+//! Ganesh, Skia's GPU-accelerated drawing backend, and the types and APIs shared
+//! between its backend implementations.
+
 mod backend_semaphore;
 mod backend_surface;
 pub mod context_options;
@@ -8,6 +11,7 @@ mod driver_bug_workarounds;
 #[cfg(feature = "gl")]
 pub mod gl;
 mod image_ganesh;
+mod mesh_ganesh;
 #[cfg(feature = "metal")]
 pub mod mtl;
 mod recording_context;
@@ -22,7 +26,11 @@ pub use backend_surface::*;
 pub use direct_context::*;
 pub use driver_bug_workarounds::*;
 pub mod images {
+    //! Image creation and utilities for the Ganesh backend.
     pub use super::image_ganesh::*;
+}
+pub mod meshes {
+    pub use super::mesh_ganesh::*;
 }
 pub use recording_context::*;
 pub use types::*;

@@ -1,3 +1,6 @@
+//! [`Canvas`] provides an interface for drawing, and how the drawing is clipped and transformed.
+//! [`Canvas`] contains a stack of [`crate::Matrix`] and clip values.
+
 use std::{cell::UnsafeCell, ffi::CString, fmt, marker::PhantomData, mem, ops::Deref, ptr, slice};
 
 use sb::SkCanvas_FilterSpan;
@@ -12,10 +15,10 @@ use crate::gpu::graphite;
 use crate::gpu::{DirectContext, RecordingContext};
 use crate::{Arc, ColorSpace};
 use crate::{
-    Bitmap, BlendMode, ClipOp, Color, Color4f, Data, Drawable, FilterMode, Font, GlyphId, IPoint,
-    IRect, ISize, Image, ImageFilter, ImageInfo, M44, Matrix, Paint, Path, Picture, Pixmap, Point,
-    QuickReject, RRect, RSXform, Rect, Region, SamplingOptions, Shader, Surface, SurfaceProps,
-    TextBlob, TextEncoding, TileMode, Vector, Vertices, prelude::*, scalar,
+    Bitmap, BlendMode, Blender, ClipOp, Color, Color4f, Data, Drawable, FilterMode, Font, GlyphId,
+    IPoint, IRect, ISize, Image, ImageFilter, ImageInfo, M44, Matrix, Mesh, Paint, Path, Picture,
+    Pixmap, Point, QuickReject, RRect, RSXform, Rect, Region, SamplingOptions, Shader, Surface,
+    SurfaceProps, TextBlob, TextEncoding, TileMode, Vector, Vertices, prelude::*, scalar,
 };
 
 pub use lattice::Lattice;
@@ -214,9 +217,14 @@ impl Canvas {
         unsafe { &*self.0.get() }
     }
 
-    #[allow(clippy::mut_from_ref)]
-    pub(crate) fn native_mut(&self) -> &mut SkCanvas {
-        unsafe { &mut (*self.0.get()) }
+    /// Returns a raw pointer to the native canvas for calls that may modify it.
+    ///
+    /// `SkCanvas` stores pointers into its own memory, and C++ writes through them. A `&mut
+    /// SkCanvas` would promise Rust that nothing else writes to the canvas while it exists, so
+    /// mutating calls go through the raw `sb::SkCanvas_*` functions with this pointer instead of
+    /// through the bindgen methods that take `&mut self`.
+    pub(crate) fn native_ptr(&self) -> *mut SkCanvas {
+        self.0.get()
     }
 }
 
@@ -253,9 +261,11 @@ impl Drop for OwnedCanvas<'_> {
     /// Draws saved layers, if any.
     /// Frees up resources used by [`Canvas`].
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_destructor>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_destructor>
     fn drop(&mut self) {
-        unsafe { sb::C_SkCanvas_delete(self.native()) }
+        // The canvas is deleted through the owned pointer, because Rust forbids freeing memory
+        // while a reference to it, like the one `native()` returns, is still in use.
+        unsafe { sb::C_SkCanvas_delete(self.0.as_ptr().cast()) }
     }
 }
 
@@ -265,7 +275,7 @@ impl Default for OwnedCanvas<'_> {
     ///
     /// Returns empty [`Canvas`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_empty_constructor>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_empty_constructor>
     fn default() -> Self {
         let ptr = unsafe { sb::C_SkCanvas_newEmpty() };
         Canvas::own_from_native_ptr(ptr).unwrap()
@@ -374,7 +384,7 @@ impl Canvas {
     ///
     /// Returns [`Canvas`] placeholder with dimensions
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_int_int_const_SkSurfaceProps_star>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_int_int_const_SkSurfaceProps_star>
     #[allow(clippy::new_ret_no_self)]
     pub fn new<'lt>(
         size: impl Into<ISize>,
@@ -406,7 +416,8 @@ impl Canvas {
     ///
     /// Returns [`Canvas`] that can be used to draw into bitmap
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_const_SkBitmap_const_SkSurfaceProps>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_copy_const_SkBitmap>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_const_SkBitmap_const_SkSurfaceProps>
     pub fn from_bitmap<'lt>(
         bitmap: &Bitmap,
         props: Option<&SurfaceProps>,
@@ -429,7 +440,7 @@ impl Canvas {
     ///
     /// Returns dimensions and [`crate::ColorType`] of [`Canvas`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_imageInfo>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_imageInfo>
     pub fn image_info(&self) -> ImageInfo {
         let mut ii = ImageInfo::default();
         unsafe { sb::C_SkCanvas_imageInfo(self.native(), ii.native_mut()) };
@@ -443,7 +454,7 @@ impl Canvas {
     ///
     /// Returns `true` if [`SurfaceProps`] was copied
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_getProps>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_getProps>
     pub fn props(&self) -> Option<SurfaceProps> {
         let mut sp = SurfaceProps::default();
         unsafe { self.native().getProps(sp.native_mut()) }.then_some(sp)
@@ -468,7 +479,7 @@ impl Canvas {
     ///
     /// Returns integral size of base layer
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_getBaseLayerSize>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_getBaseLayerSize>
     pub fn base_layer_size(&self) -> ISize {
         let mut size = ISize::default();
         unsafe { sb::C_SkCanvas_getBaseLayerSize(self.native(), size.native_mut()) }
@@ -488,10 +499,10 @@ impl Canvas {
     ///
     /// Returns [`Surface`] matching info and props, or `None` if no match is available
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_makeSurface>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_makeSurface>
     pub fn new_surface(&self, info: &ImageInfo, props: Option<&SurfaceProps>) -> Option<Surface> {
         Surface::from_ptr(unsafe {
-            sb::C_SkCanvas_makeSurface(self.native_mut(), info.native(), props.native_ptr_or_null())
+            sb::C_SkCanvas_makeSurface(self.native_ptr(), info.native(), props.native_ptr_or_null())
         })
     }
 
@@ -499,7 +510,7 @@ impl Canvas {
     ///
     /// Returns GPU context, if available; `None` otherwise
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_recordingContext>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_recordingContext>
     #[cfg(feature = "ganesh")]
     pub fn recording_context(&self) -> Option<RecordingContext> {
         RecordingContext::from_unshared_ptr(unsafe {
@@ -518,7 +529,7 @@ impl Canvas {
     /// Returns the [`graphite::Recorder`] for the GPU surface backing this
     /// canvas, if it is Graphite-backed.
     ///
-    /// `SkCanvas::recorder()` returns a *borrowed* pointer — the recorder is
+    /// [`Canvas::recorder()`] returns a *borrowed* pointer — the recorder is
     /// owned by the surface/canvas — so the result is a
     /// [`graphite::BorrowedRecorder`] that does not delete the recorder on drop
     /// and is bound to this canvas's lifetime. Wrapping it in an owning handle
@@ -556,14 +567,15 @@ impl Canvas {
     ///
     /// Returns address of pixels, or `None` if inaccessible
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_accessTopLayerPixels_a>
-    /// example: <https://fiddle.skia.org/c/@Canvas_accessTopLayerPixels_b>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_accessTopLayerPixels_a>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_accessTopLayerPixels_b>
     pub fn access_top_layer_pixels(&self) -> Option<TopLayerPixels> {
         let mut info = ImageInfo::default();
         let mut row_bytes = 0;
         let mut origin = IPoint::default();
         let ptr = unsafe {
-            self.native_mut().accessTopLayerPixels(
+            sb::SkCanvas_accessTopLayerPixels(
+                self.native_ptr(),
                 info.native_mut(),
                 &mut row_bytes,
                 origin.native_mut(),
@@ -597,10 +609,10 @@ impl Canvas {
     ///
     /// Returns [`Pixmap`] if [`Canvas`] has direct access to pixels
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_peekPixels>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_peekPixels>
     pub fn peek_pixels(&self) -> Option<Pixmap> {
         let mut pixmap = Pixmap::default();
-        unsafe { self.native_mut().peekPixels(pixmap.native_mut()) }.then_some(pixmap)
+        unsafe { sb::SkCanvas_peekPixels(self.native_ptr(), pixmap.native_mut()) }.then_some(pixmap)
     }
 
     /// Copies [`Rect`] of pixels from [`Canvas`] into `dst_pixels`. [`Matrix`] and clip are
@@ -651,7 +663,8 @@ impl Canvas {
         let required_size = dst_info.compute_byte_size(dst_row_bytes);
         (dst_pixels.len() >= required_size)
             && unsafe {
-                self.native_mut().readPixels(
+                sb::SkCanvas_readPixels(
+                    self.native_ptr(),
                     dst_info.native(),
                     dst_pixels.as_mut_ptr() as _,
                     dst_row_bytes,
@@ -696,11 +709,11 @@ impl Canvas {
     ///
     /// Returns `true` if pixels were copied
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_readPixels_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_readPixels_2>
     #[must_use]
     pub fn read_pixels_to_pixmap(&self, pixmap: &mut Pixmap, src: impl Into<IPoint>) -> bool {
         let src = src.into();
-        unsafe { self.native_mut().readPixels1(pixmap.native(), src.x, src.y) }
+        unsafe { sb::SkCanvas_readPixels1(self.native_ptr(), pixmap.native(), src.x, src.y) }
     }
 
     /// Copies [`Rect`] of pixels from [`Canvas`] into bitmap. [`Matrix`] and clip are
@@ -738,14 +751,11 @@ impl Canvas {
     ///
     /// Returns `true` if pixels were copied
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_readPixels_3>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_readPixels_3>
     #[must_use]
     pub fn read_pixels_to_bitmap(&self, bitmap: &mut Bitmap, src: impl Into<IPoint>) -> bool {
         let src = src.into();
-        unsafe {
-            self.native_mut()
-                .readPixels2(bitmap.native_mut(), src.x, src.y)
-        }
+        unsafe { sb::SkCanvas_readPixels2(self.native_ptr(), bitmap.native_mut(), src.x, src.y) }
     }
 
     /// Copies [`Rect`] from pixels to [`Canvas`]. [`Matrix`] and clip are ignored.
@@ -782,7 +792,7 @@ impl Canvas {
     ///
     /// Returns `true` if pixels were written to [`Canvas`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_writePixels>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_writePixels>
     #[must_use]
     pub fn write_pixels(
         &self,
@@ -795,7 +805,8 @@ impl Canvas {
         let required_size = info.compute_byte_size(row_bytes);
         (pixels.len() >= required_size)
             && unsafe {
-                self.native_mut().writePixels(
+                sb::SkCanvas_writePixels(
+                    self.native_ptr(),
                     info.native(),
                     pixels.as_ptr() as _,
                     row_bytes,
@@ -839,16 +850,13 @@ impl Canvas {
     ///
     /// Returns `true` if pixels were written to [`Canvas`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_writePixels_2>
-    /// example: <https://fiddle.skia.org/c/@State_Stack_a>
-    /// example: <https://fiddle.skia.org/c/@State_Stack_b>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_writePixels_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@State_Stack_a>
+    /// Example (C++): <https://fiddle.skia.org/c/@State_Stack_b>
     #[must_use]
     pub fn write_pixels_from_bitmap(&self, bitmap: &Bitmap, offset: impl Into<IPoint>) -> bool {
         let offset = offset.into();
-        unsafe {
-            self.native_mut()
-                .writePixels1(bitmap.native(), offset.x, offset.y)
-        }
+        unsafe { sb::SkCanvas_writePixels1(self.native_ptr(), bitmap.native(), offset.x, offset.y) }
     }
 
     /// Saves [`Matrix`] and clip.
@@ -867,9 +875,9 @@ impl Canvas {
     ///
     /// Returns depth of saved stack
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_save>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_save>
     pub fn save(&self) -> usize {
-        unsafe { self.native_mut().save().try_into().unwrap() }
+        unsafe { sb::SkCanvas_save(self.native_ptr()).try_into().unwrap() }
     }
 
     // The save_layer(bounds, paint) variants have been replaced by SaveLayerRec.
@@ -896,11 +904,14 @@ impl Canvas {
     ///
     /// Returns depth of saved stack
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_saveLayerAlpha>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_saveLayerAlpha>
     pub fn save_layer_alpha_f(&self, bounds: impl Into<Option<Rect>>, alpha: f32) -> usize {
         unsafe {
-            self.native_mut()
-                .saveLayerAlphaf(bounds.into().native().as_ptr_or_null(), alpha)
+            sb::SkCanvas_saveLayerAlphaf(
+                self.native_ptr(),
+                bounds.into().native().as_ptr_or_null(),
+                alpha,
+            )
         }
         .try_into()
         .unwrap()
@@ -929,9 +940,11 @@ impl Canvas {
     ///
     /// Returns depth of save state stack before this call was made.
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_saveLayer_3>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_saveLayer>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_saveLayer_4>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_saveLayer_3>
     pub fn save_layer(&self, layer_rec: &SaveLayerRec) -> usize {
-        unsafe { self.native_mut().saveLayer1(layer_rec.native()) }
+        unsafe { sb::SkCanvas_saveLayer1(self.native_ptr(), layer_rec.native()) }
             .try_into()
             .unwrap()
     }
@@ -941,11 +954,12 @@ impl Canvas {
     ///
     /// Does nothing if the stack is empty.
     ///
-    /// example: <https://fiddle.skia.org/c/@AutoCanvasRestore_restore>
+    /// Example (C++): <https://fiddle.skia.org/c/@AutoCanvasRestore_restore>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_restore>
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_restore>
+    ///
     pub fn restore(&self) -> &Self {
-        unsafe { self.native_mut().restore() };
+        unsafe { sb::SkCanvas_restore(self.native_ptr()) };
         self
     }
 
@@ -956,7 +970,7 @@ impl Canvas {
     ///
     /// Returns depth of save state stack
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_getSaveCount>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_getSaveCount>
     pub fn save_count(&self) -> usize {
         unsafe { self.native().getSaveCount() }.try_into().unwrap()
     }
@@ -969,12 +983,9 @@ impl Canvas {
     ///
     /// - `saveCount` depth of state stack to restore
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_restoreToCount>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_restoreToCount>
     pub fn restore_to_count(&self, save_count: usize) -> &Self {
-        unsafe {
-            self.native_mut()
-                .restoreToCount(save_count.try_into().unwrap())
-        }
+        unsafe { sb::SkCanvas_restoreToCount(self.native_ptr(), save_count.try_into().unwrap()) }
         self
     }
 
@@ -987,10 +998,10 @@ impl Canvas {
     ///
     /// - `d` distance to translate
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_translate>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_translate>
     pub fn translate(&self, d: impl Into<Vector>) -> &Self {
         let d = d.into();
-        unsafe { self.native_mut().translate(d.x, d.y) }
+        unsafe { sb::SkCanvas_translate(self.native_ptr(), d.x, d.y) }
         self
     }
 
@@ -1004,9 +1015,9 @@ impl Canvas {
     /// - `sx` amount to scale on x-axis
     /// - `sy` amount to scale on y-axis
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_scale>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_scale>
     pub fn scale(&self, (sx, sy): (scalar, scalar)) -> &Self {
-        unsafe { self.native_mut().scale(sx, sy) }
+        unsafe { sb::SkCanvas_scale(self.native_ptr(), sx, sy) }
         self
     }
 
@@ -1023,12 +1034,13 @@ impl Canvas {
     /// - `degrees` amount to rotate, in degrees
     /// - `p` the point to rotate about
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_rotate_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_rotate>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_rotate_2>
     pub fn rotate(&self, degrees: scalar, p: Option<Point>) -> &Self {
         unsafe {
             match p {
-                Some(point) => self.native_mut().rotate1(degrees, point.x, point.y),
-                None => self.native_mut().rotate(degrees),
+                Some(point) => sb::SkCanvas_rotate1(self.native_ptr(), degrees, point.x, point.y),
+                None => sb::SkCanvas_rotate(self.native_ptr(), degrees),
             }
         }
         self
@@ -1046,9 +1058,9 @@ impl Canvas {
     /// - `sx` amount to skew on x-axis
     /// - `sy` amount to skew on y-axis
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_skew>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_skew>
     pub fn skew(&self, (sx, sy): (scalar, scalar)) -> &Self {
-        unsafe { self.native_mut().skew(sx, sy) }
+        unsafe { sb::SkCanvas_skew(self.native_ptr(), sx, sy) }
         self
     }
 
@@ -1059,14 +1071,14 @@ impl Canvas {
     ///
     /// - `matrix` matrix to premultiply with existing [`Matrix`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_concat>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_concat>
     pub fn concat(&self, matrix: &Matrix) -> &Self {
-        unsafe { self.native_mut().concat(matrix.native()) }
+        unsafe { sb::SkCanvas_concat(self.native_ptr(), matrix.native()) }
         self
     }
 
     pub fn concat_44(&self, m: &M44) -> &Self {
-        unsafe { self.native_mut().concat1(m.native()) }
+        unsafe { sb::SkCanvas_concat1(self.native_ptr(), m.native()) }
         self
     }
 
@@ -1075,18 +1087,18 @@ impl Canvas {
     ///
     /// - `matrix` matrix to copy, replacing existing [`Matrix`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_setMatrix>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_setMatrix>
     pub fn set_matrix(&self, matrix: &M44) -> &Self {
-        unsafe { self.native_mut().setMatrix(matrix.native()) }
+        unsafe { sb::SkCanvas_setMatrix(self.native_ptr(), matrix.native()) }
         self
     }
 
     /// Sets [`Matrix`] to the identity matrix.
     /// Any prior matrix state is overwritten.
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_resetMatrix>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_resetMatrix>
     pub fn reset_matrix(&self) -> &Self {
-        unsafe { self.native_mut().resetMatrix() }
+        unsafe { sb::SkCanvas_resetMatrix(self.native_ptr()) }
         self
     }
 
@@ -1098,7 +1110,7 @@ impl Canvas {
     /// - `op` [`ClipOp`] to apply to clip
     /// - `do_anti_alias` `true` if clip is to be anti-aliased
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_clipRect>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_clipRect>
     pub fn clip_rect(
         &self,
         rect: impl AsRef<Rect>,
@@ -1106,7 +1118,8 @@ impl Canvas {
         do_anti_alias: impl Into<Option<bool>>,
     ) -> &Self {
         unsafe {
-            self.native_mut().clipRect(
+            sb::SkCanvas_clipRect(
+                self.native_ptr(),
                 rect.as_ref().native(),
                 op.into().unwrap_or_default(),
                 do_anti_alias.into().unwrap_or_default(),
@@ -1129,7 +1142,7 @@ impl Canvas {
     /// - `op` [`ClipOp`] to apply to clip
     /// - `do_anti_alias` `true` if clip is to be anti-aliased
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_clipRRect>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_clipRRect>
     pub fn clip_rrect(
         &self,
         rrect: impl AsRef<RRect>,
@@ -1137,7 +1150,8 @@ impl Canvas {
         do_anti_alias: impl Into<Option<bool>>,
     ) -> &Self {
         unsafe {
-            self.native_mut().clipRRect(
+            sb::SkCanvas_clipRRect(
+                self.native_ptr(),
                 rrect.as_ref().native(),
                 op.into().unwrap_or_default(),
                 do_anti_alias.into().unwrap_or_default(),
@@ -1156,7 +1170,7 @@ impl Canvas {
     /// - `op` [`ClipOp`] to apply to clip
     /// - `do_anti_alias` `true` if clip is to be anti-aliased
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_clipPath>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_clipPath>
     pub fn clip_path(
         &self,
         path: &Path,
@@ -1164,7 +1178,8 @@ impl Canvas {
         do_anti_alias: impl Into<Option<bool>>,
     ) -> &Self {
         unsafe {
-            self.native_mut().clipPath(
+            sb::SkCanvas_clipPath(
+                self.native_ptr(),
                 path.native(),
                 op.into().unwrap_or_default(),
                 do_anti_alias.into().unwrap_or_default(),
@@ -1176,7 +1191,7 @@ impl Canvas {
     pub fn clip_shader(&self, shader: impl Into<Shader>, op: impl Into<Option<ClipOp>>) -> &Self {
         unsafe {
             sb::C_SkCanvas_clipShader(
-                self.native_mut(),
+                self.native_ptr(),
                 shader.into().into_ptr(),
                 op.into().unwrap_or(ClipOp::Intersect),
             )
@@ -1191,11 +1206,14 @@ impl Canvas {
     /// - `device_rgn` [`Region`] to combine with clip
     /// - `op` [`ClipOp`] to apply to clip
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_clipRegion>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_clipRegion>
     pub fn clip_region(&self, device_rgn: &Region, op: impl Into<Option<ClipOp>>) -> &Self {
         unsafe {
-            self.native_mut()
-                .clipRegion(device_rgn.native(), op.into().unwrap_or_default())
+            sb::SkCanvas_clipRegion(
+                self.native_ptr(),
+                device_rgn.native(),
+                op.into().unwrap_or_default(),
+            )
         }
         self
     }
@@ -1210,7 +1228,7 @@ impl Canvas {
     ///
     /// Returns bounds of clip in local coordinates
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_getLocalClipBounds>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_getLocalClipBounds>
     pub fn local_clip_bounds(&self) -> Option<Rect> {
         let r = Rect::construct(|r| unsafe { sb::C_SkCanvas_getLocalClipBounds(self.native(), r) });
         (!r.is_empty()).then_some(r)
@@ -1223,7 +1241,7 @@ impl Canvas {
     ///
     /// Returns bounds of clip in `Device` coordinates
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_getDeviceClipBounds>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_getDeviceClipBounds>
     pub fn device_clip_bounds(&self) -> Option<IRect> {
         let r =
             IRect::construct(|r| unsafe { sb::C_SkCanvas_getDeviceClipBounds(self.native(), r) });
@@ -1235,14 +1253,19 @@ impl Canvas {
     ///
     /// - `color` [`Color4f`] representing unpremultiplied color.
     /// - `mode` [`BlendMode`] used to combine source color and destination
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawColor>
     pub fn draw_color(
         &self,
         color: impl Into<Color4f>,
         mode: impl Into<Option<BlendMode>>,
     ) -> &Self {
         unsafe {
-            self.native_mut()
-                .drawColor(&color.into().into_native(), mode.into().unwrap_or_default())
+            sb::SkCanvas_drawColor(
+                self.native_ptr(),
+                &color.into().into_native(),
+                mode.into().unwrap_or_default(),
+            )
         }
         self
     }
@@ -1267,7 +1290,7 @@ impl Canvas {
     /// It is not necessary to call `discard()` once done with [`Canvas`];
     /// any cached data is deleted when owning [`Surface`] or `Device` is deleted.
     pub fn discard(&self) -> &Self {
-        unsafe { sb::C_SkCanvas_discard(self.native_mut()) }
+        unsafe { sb::C_SkCanvas_discard(self.native_ptr()) }
         self
     }
 
@@ -1277,9 +1300,9 @@ impl Canvas {
     ///
     /// - `paint` graphics state used to fill [`Canvas`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawPaint>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawPaint>
     pub fn draw_paint(&self, paint: &Paint) -> &Self {
-        unsafe { self.native_mut().drawPaint(paint.native()) }
+        unsafe { sb::SkCanvas_drawPaint(self.native_ptr(), paint.native()) }
         self
     }
 
@@ -1311,11 +1334,11 @@ impl Canvas {
     /// - `pts` array of points to draw
     /// - `paint` stroke, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawPoints>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawPoints>
     pub fn draw_points(&self, mode: PointMode, pts: &[Point], paint: &Paint) -> &Self {
         unsafe {
             sb::C_SkCanvas_drawPoints(
-                self.native_mut(),
+                self.native_ptr(),
                 mode,
                 pts.native().as_ptr(),
                 pts.len(),
@@ -1335,9 +1358,11 @@ impl Canvas {
     ///
     /// - `p` top-left edge of circle or square
     /// - `paint` stroke, blend, color, and so on, used to draw
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawPoint>
     pub fn draw_point(&self, p: impl Into<Point>, paint: &Paint) -> &Self {
         let p = p.into();
-        unsafe { self.native_mut().drawPoint(p.x, p.y, paint.native()) }
+        unsafe { sb::SkCanvas_drawPoint(self.native_ptr(), p.x, p.y, paint.native()) }
         self
     }
 
@@ -1349,12 +1374,11 @@ impl Canvas {
     /// - `p1` start of line segment
     /// - `p2` end of line segment
     /// - `paint` stroke, blend, color, and so on, used to draw
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawLine>
     pub fn draw_line(&self, p1: impl Into<Point>, p2: impl Into<Point>, paint: &Paint) -> &Self {
         let (p1, p2) = (p1.into(), p2.into());
-        unsafe {
-            self.native_mut()
-                .drawLine(p1.x, p1.y, p2.x, p2.y, paint.native())
-        }
+        unsafe { sb::SkCanvas_drawLine(self.native_ptr(), p1.x, p1.y, p2.x, p2.y, paint.native()) }
         self
     }
 
@@ -1366,12 +1390,9 @@ impl Canvas {
     /// - `rect` rectangle to draw
     /// - `paint` stroke or fill, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawRect>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawRect>
     pub fn draw_rect(&self, rect: impl AsRef<Rect>, paint: &Paint) -> &Self {
-        unsafe {
-            self.native_mut()
-                .drawRect(rect.as_ref().native(), paint.native())
-        }
+        unsafe { sb::SkCanvas_drawRect(self.native_ptr(), rect.as_ref().native(), paint.native()) }
         self
     }
 
@@ -1394,12 +1415,9 @@ impl Canvas {
     /// - `region` region to draw
     /// - `paint` [`Paint`] stroke or fill, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawRegion>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawRegion>
     pub fn draw_region(&self, region: &Region, paint: &Paint) -> &Self {
-        unsafe {
-            self.native_mut()
-                .drawRegion(region.native(), paint.native())
-        }
+        unsafe { sb::SkCanvas_drawRegion(self.native_ptr(), region.native(), paint.native()) }
         self
     }
 
@@ -1410,12 +1428,9 @@ impl Canvas {
     /// - `oval` [`Rect`] bounds of oval
     /// - `paint` [`Paint`] stroke or fill, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawOval>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawOval>
     pub fn draw_oval(&self, oval: impl AsRef<Rect>, paint: &Paint) -> &Self {
-        unsafe {
-            self.native_mut()
-                .drawOval(oval.as_ref().native(), paint.native())
-        }
+        unsafe { sb::SkCanvas_drawOval(self.native_ptr(), oval.as_ref().native(), paint.native()) }
         self
     }
 
@@ -1429,11 +1444,10 @@ impl Canvas {
     /// - `rrect` [`RRect`] with up to eight corner radii to draw
     /// - `paint` [`Paint`] stroke or fill, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawRRect>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawRRect>
     pub fn draw_rrect(&self, rrect: impl AsRef<RRect>, paint: &Paint) -> &Self {
         unsafe {
-            self.native_mut()
-                .drawRRect(rrect.as_ref().native(), paint.native())
+            sb::SkCanvas_drawRRect(self.native_ptr(), rrect.as_ref().native(), paint.native())
         }
         self
     }
@@ -1454,8 +1468,8 @@ impl Canvas {
     /// - `inner` [`RRect`] inner bounds to draw
     /// - `paint` [`Paint`] stroke or fill, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawDRRect_a>
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawDRRect_b>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawDRRect_a>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawDRRect_b>
     pub fn draw_drrect(
         &self,
         outer: impl AsRef<RRect>,
@@ -1463,7 +1477,8 @@ impl Canvas {
         paint: &Paint,
     ) -> &Self {
         unsafe {
-            self.native_mut().drawDRRect(
+            sb::SkCanvas_drawDRRect(
+                self.native_ptr(),
                 outer.as_ref().native(),
                 inner.as_ref().native(),
                 paint.native(),
@@ -1480,11 +1495,18 @@ impl Canvas {
     /// - `center` circle center
     /// - `radius` half the diameter of circle
     /// - `paint` [`Paint`] stroke or fill, blend, color, and so on, used to draw
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawCircle>
     pub fn draw_circle(&self, center: impl Into<Point>, radius: scalar, paint: &Paint) -> &Self {
         let center = center.into();
         unsafe {
-            self.native_mut()
-                .drawCircle(center.x, center.y, radius, paint.native())
+            sb::SkCanvas_drawCircle(
+                self.native_ptr(),
+                center.x,
+                center.y,
+                radius,
+                paint.native(),
+            )
         }
         self
     }
@@ -1517,7 +1539,8 @@ impl Canvas {
         paint: &Paint,
     ) -> &Self {
         unsafe {
-            self.native_mut().drawArc(
+            sb::SkCanvas_drawArc(
+                self.native_ptr(),
                 oval.as_ref().native(),
                 start_angle,
                 sweep_angle,
@@ -1542,7 +1565,7 @@ impl Canvas {
     ///
     /// If [`Rect`] oval is empty or `sweep_angle` is zero, nothing is drawn.
     ///
-    /// - `arc` [`Arc`] SkArc specifying oval, startAngle, sweepAngle, and arc-vs-wedge
+    /// - `arc` [`Arc`] specifying oval, startAngle, sweepAngle, and arc-vs-wedge
     /// - `paint` [`Paint`] stroke or fill, blend, color, and so on, used to draw
     pub fn draw_arc_2(&self, arc: &Arc, paint: &Paint) -> &Self {
         self.draw_arc(
@@ -1570,7 +1593,7 @@ impl Canvas {
     /// - `ry` axis length on y-axis of oval describing rounded corners
     /// - `paint` stroke, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawRoundRect>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawRoundRect>
     pub fn draw_round_rect(
         &self,
         rect: impl AsRef<Rect>,
@@ -1579,8 +1602,13 @@ impl Canvas {
         paint: &Paint,
     ) -> &Self {
         unsafe {
-            self.native_mut()
-                .drawRoundRect(rect.as_ref().native(), rx, ry, paint.native())
+            sb::SkCanvas_drawRoundRect(
+                self.native_ptr(),
+                rect.as_ref().native(),
+                rx,
+                ry,
+                paint.native(),
+            )
         }
         self
     }
@@ -1597,9 +1625,9 @@ impl Canvas {
     /// - `path` [`Path`] to draw
     /// - `paint` stroke, blend, color, and so on, used to draw
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawPath>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawPath>
     pub fn draw_path(&self, path: &Path, paint: &Paint) -> &Self {
-        unsafe { self.native_mut().drawPath(path.native(), paint.native()) }
+        unsafe { sb::SkCanvas_drawPath(self.native_ptr(), path.native(), paint.native()) }
         self
     }
 
@@ -1638,7 +1666,8 @@ impl Canvas {
     ) -> &Self {
         let left_top = left_top.into();
         unsafe {
-            self.native_mut().drawImage(
+            sb::SkCanvas_drawImage(
+                self.native_ptr(),
                 image.as_ref().native(),
                 left_top.x,
                 left_top.y,
@@ -1660,7 +1689,8 @@ impl Canvas {
         let sampling = sampling.into();
         match src {
             Some((src, constraint)) => unsafe {
-                self.native_mut().drawImageRect(
+                sb::SkCanvas_drawImageRect(
+                    self.native_ptr(),
                     image.as_ref().native(),
                     src.native(),
                     dst.as_ref().native(),
@@ -1670,7 +1700,8 @@ impl Canvas {
                 )
             },
             None => unsafe {
-                self.native_mut().drawImageRect1(
+                sb::SkCanvas_drawImageRect1(
+                    self.native_ptr(),
                     image.as_ref().native(),
                     dst.as_ref().native(),
                     sampling.native(),
@@ -1712,7 +1743,8 @@ impl Canvas {
         paint: Option<&Paint>,
     ) -> &Self {
         unsafe {
-            self.native_mut().drawImageNine(
+            sb::SkCanvas_drawImageNine(
+                self.native_ptr(),
                 image.as_ref().native(),
                 center.as_ref().native(),
                 dst.as_ref().native(),
@@ -1758,7 +1790,8 @@ impl Canvas {
         paint: Option<&Paint>,
     ) -> &Self {
         unsafe {
-            self.native_mut().drawImageLattice(
+            sb::SkCanvas_drawImageLattice(
+                self.native_ptr(),
                 image.as_ref().native(),
                 &lattice.native().native,
                 dst.as_ref().native(),
@@ -1802,7 +1835,8 @@ impl Canvas {
         let origin = origin.into();
         let bytes = str.as_ref().as_bytes();
         unsafe {
-            self.native_mut().drawSimpleText(
+            sb::SkCanvas_drawSimpleText(
+                self.native_ptr(),
                 bytes.as_ptr() as _,
                 bytes.len(),
                 TextEncoding::UTF8.into_native(),
@@ -1856,7 +1890,7 @@ impl Canvas {
         let origin = origin.into();
         unsafe {
             sb::C_SkCanvas_drawGlyphs2(
-                self.native_mut(),
+                self.native_ptr(),
                 glyphs.as_ptr(),
                 count,
                 positions.native().as_ptr(),
@@ -1914,7 +1948,7 @@ impl Canvas {
                 assert_eq!(points.len(), count);
                 unsafe {
                     sb::C_SkCanvas_drawGlyphs(
-                        self.native_mut(),
+                        self.native_ptr(),
                         glyphs,
                         count,
                         points.native().as_ptr(),
@@ -1928,7 +1962,7 @@ impl Canvas {
                 assert_eq!(xforms.len(), count);
                 unsafe {
                     sb::C_SkCanvas_drawGlyphsRSXform(
-                        self.native_mut(),
+                        self.native_ptr(),
                         glyphs,
                         count,
                         xforms.native().as_ptr(),
@@ -1958,6 +1992,8 @@ impl Canvas {
     /// - `blob` glyphs, positions, and their paints' text size, typeface, and so on
     /// - `origin` horizontal and vertical offset applied to blob
     /// - `paint` blend, color, stroking, and so on, used to draw
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawTextBlob>
     pub fn draw_text_blob(
         &self,
         blob: impl AsRef<TextBlob>,
@@ -1968,7 +2004,8 @@ impl Canvas {
         #[cfg(all(feature = "textlayout", feature = "embed-icudtl"))]
         crate::icu::init();
         unsafe {
-            self.native_mut().drawTextBlob(
+            sb::SkCanvas_drawTextBlob(
+                self.native_ptr(),
                 blob.as_ref().native(),
                 origin.x,
                 origin.y,
@@ -1989,6 +2026,8 @@ impl Canvas {
     /// - `picture` recorded drawing commands to play
     /// - `matrix` [`Matrix`] to rotate, scale, translate, and so on; may be `None`
     /// - `paint` [`Paint`] to apply transparency, filtering, and so on; may be `None`
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawPicture_3>
     pub fn draw_picture(
         &self,
         picture: impl AsRef<Picture>,
@@ -1996,7 +2035,8 @@ impl Canvas {
         paint: Option<&Paint>,
     ) -> &Self {
         unsafe {
-            self.native_mut().drawPicture(
+            sb::SkCanvas_drawPicture(
+                self.native_ptr(),
                 picture.as_ref().native(),
                 matrix.native_ptr_or_null(),
                 paint.native_ptr_or_null(),
@@ -2023,12 +2063,49 @@ impl Canvas {
     /// - `paint` specifies the [`Shader`], used as [`Vertices`] texture, and
     ///   [`crate::ColorFilter`].
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawVertices>
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawVertices_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawVertices>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawVertices_2>
     pub fn draw_vertices(&self, vertices: &Vertices, mode: BlendMode, paint: &Paint) -> &Self {
         unsafe {
-            self.native_mut()
-                .drawVertices(vertices.native(), mode, paint.native())
+            sb::SkCanvas_drawVertices(self.native_ptr(), vertices.native(), mode, paint.native())
+        }
+        self
+    }
+
+    /// Experimental, under active development, and subject to change without notice.
+    ///
+    /// Draws a mesh using a user-defined specification (see [`crate::MeshSpecification`]).
+    /// Requires a GPU backend or SkSL to be compiled in.
+    ///
+    /// [`Blender`] is ignored if [`Mesh`]'s specification does not output fragment shader color.
+    /// Otherwise, it combines
+    /// - the [`Shader`] if [`Paint`] contains [`Shader`]
+    /// - or the opaque [`Paint`] color if [`Paint`] does not contain [`Shader`]
+    ///
+    /// as the src of the blend and the mesh's fragment color as the dst.
+    ///
+    /// [`crate::MaskFilter`], [`crate::PathEffect`], and antialiasing on [`Paint`] are ignored.
+    ///
+    /// Note: The raster, PDF, and SVG backends ignore meshes; Ganesh and Graphite draw them.
+    ///
+    /// - `mesh` the mesh vertices and compatible specification.
+    /// - `blender` combines vertices colors with [`Shader`] if present or [`Paint`] opaque color
+    ///   if not. Ignored if the custom mesh does not output color. Defaults to
+    ///   [`BlendMode::Modulate`] if `None`.
+    /// - `paint` specifies the [`Shader`], used as [`Vertices`] texture
+    pub fn draw_mesh(
+        &self,
+        mesh: &Mesh,
+        blender: impl Into<Option<Blender>>,
+        paint: &Paint,
+    ) -> &Self {
+        unsafe {
+            sb::C_SkCanvas_drawMesh(
+                self.native_ptr(),
+                mesh.native(),
+                blender.into().into_ptr_or_null(),
+                paint.native(),
+            )
         }
         self
     }
@@ -2075,7 +2152,8 @@ impl Canvas {
             .map(|c| c.native().as_ptr())
             .unwrap_or(ptr::null());
         unsafe {
-            self.native_mut().drawPatch(
+            sb::SkCanvas_drawPatch(
+                self.native_ptr(),
                 cubics.native().as_ptr(),
                 colors,
                 tex_coords
@@ -2130,7 +2208,7 @@ impl Canvas {
         }
         unsafe {
             sb::C_SkCanvas_drawAtlas(
-                self.native_mut(),
+                self.native_ptr(),
                 atlas.native(),
                 xform.native().as_ptr(),
                 count,
@@ -2155,11 +2233,14 @@ impl Canvas {
     /// - `drawable` custom struct encapsulating drawing commands
     /// - `matrix` transformation applied to drawing; may be `None`
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawDrawable>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawDrawable>
     pub fn draw_drawable(&self, drawable: &mut Drawable, matrix: Option<&Matrix>) {
         unsafe {
-            self.native_mut()
-                .drawDrawable(drawable.native_mut(), matrix.native_ptr_or_null())
+            sb::SkCanvas_drawDrawable(
+                self.native_ptr(),
+                drawable.native_mut(),
+                matrix.native_ptr_or_null(),
+            )
         }
     }
 
@@ -2173,12 +2254,11 @@ impl Canvas {
     /// - `drawable` custom struct encapsulating drawing commands
     /// - `offset` offset into [`Canvas`] writable pixels on x,y-axis
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_drawDrawable_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawDrawable_2>
     pub fn draw_drawable_at(&self, drawable: &mut Drawable, offset: impl Into<Point>) {
         let offset = offset.into();
         unsafe {
-            self.native_mut()
-                .drawDrawable1(drawable.native_mut(), offset.x, offset.y)
+            sb::SkCanvas_drawDrawable1(self.native_ptr(), drawable.native_mut(), offset.x, offset.y)
         }
     }
 
@@ -2191,10 +2271,13 @@ impl Canvas {
     /// - `rect` [`Rect`] extent of canvas to annotate
     /// - `key` string used for lookup
     /// - `value` data holding value stored in annotation
+    ///
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_drawAnnotation_2>
     pub fn draw_annotation(&self, rect: impl AsRef<Rect>, key: &str, value: &Data) -> &Self {
         let key = CString::new(key).unwrap();
         unsafe {
-            self.native_mut().drawAnnotation(
+            sb::SkCanvas_drawAnnotation(
+                self.native_ptr(),
                 rect.as_ref().native(),
                 key.as_ptr(),
                 value.native_mut_force(),
@@ -2210,7 +2293,7 @@ impl Canvas {
     ///
     /// Returns `true` if clip is empty
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_isClipEmpty>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_isClipEmpty>
     pub fn is_clip_empty(&self) -> bool {
         unsafe { sb::C_SkCanvas_isClipEmpty(self.native()) }
     }
@@ -2220,7 +2303,7 @@ impl Canvas {
     ///
     /// Returns `true` if clip is [`Rect`] and not empty
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_isClipRect>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_isClipRect>
     pub fn is_clip_rect(&self) -> bool {
         unsafe { sb::C_SkCanvas_isClipRect(self.native()) }
     }
@@ -2244,8 +2327,8 @@ impl Canvas {
     ///
     /// Returns 3x3 version of [`Self::local_to_device()`]
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_getTotalMatrix>
-    /// example: <https://fiddle.skia.org/c/@Clip>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_getTotalMatrix>
+    /// Example (C++): <https://fiddle.skia.org/c/@Clip>
     #[deprecated(
         since = "0.38.0",
         note = "use local_to_device() or local_to_device_as_3x3() instead"
@@ -2263,10 +2346,7 @@ impl Canvas {
     pub(crate) fn own_from_native_ptr<'lt>(native: *mut SkCanvas) -> Option<OwnedCanvas<'lt>> {
         if !native.is_null() {
             Some(OwnedCanvas::<'lt>(
-                ptr::NonNull::new(
-                    Self::borrow_from_native(unsafe { &*native }) as *const _ as *mut _
-                )
-                .unwrap(),
+                ptr::NonNull::new(native.cast::<Canvas>()).unwrap(),
                 PhantomData,
             ))
         } else {
@@ -2274,8 +2354,18 @@ impl Canvas {
         }
     }
 
-    pub(crate) fn borrow_from_native(native: &SkCanvas) -> &Self {
-        unsafe { transmute_ref(native) }
+    /// Borrows a native canvas as a [`Canvas`].
+    ///
+    /// This function takes a raw pointer instead of a `&SkCanvas`. A shared reference to
+    /// `SkCanvas` would forbid writes to the canvas memory, but drawing writes to it. [`Canvas`]
+    /// wraps the native canvas in an [`UnsafeCell`], so a `&Canvas` created directly from the
+    /// pointer permits these writes.
+    ///
+    /// # Safety
+    ///
+    /// `native` must point to a live `SkCanvas` that stays alive for `'a`.
+    pub(crate) unsafe fn borrow_from_native<'a>(native: *mut SkCanvas) -> &'a Self {
+        unsafe { &*native.cast::<Self>() }
     }
 }
 
@@ -2289,7 +2379,7 @@ impl QuickReject<Rect> for Canvas {
     ///
     /// Returns `true` if `rect`, transformed by [`Matrix`], does not intersect clip
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_quickReject>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_quickReject>
     fn quick_reject(&self, rect: &Rect) -> bool {
         unsafe { self.native().quickReject(rect.native()) }
     }
@@ -2305,7 +2395,7 @@ impl QuickReject<Path> for Canvas {
     ///
     /// Returns `true` if `path`, transformed by [`Matrix`], does not intersect clip
     ///
-    /// example: <https://fiddle.skia.org/c/@Canvas_quickReject_2>
+    /// Example (C++): <https://fiddle.skia.org/c/@Canvas_quickReject_2>
     fn quick_reject(&self, path: &Path) -> bool {
         unsafe { self.native().quickReject1(path.native()) }
     }
@@ -2320,7 +2410,7 @@ pub trait SetMatrix {
 impl SetMatrix for Canvas {
     /// DEPRECATED -- use [`M44`] version
     fn set_matrix(&self, matrix: &Matrix) -> &Self {
-        unsafe { self.native_mut().setMatrix1(matrix.native()) }
+        unsafe { sb::SkCanvas_setMatrix1(self.native_ptr(), matrix.native()) }
         self
     }
 }
@@ -2330,6 +2420,9 @@ impl SetMatrix for Canvas {
 //
 
 pub mod lattice {
+    //! Divides a [`crate::Bitmap`] or [`crate::Image`] into a rectangular grid for
+    //! [`crate::Canvas::draw_image_lattice()`]; grid entries on even columns and rows are fixed,
+    //! the remaining entries scale to fit.
     use crate::{Color, IRect, prelude::*};
     use skia_bindings::{self as sb, SkCanvas_Lattice};
     use std::marker::PhantomData;
@@ -2418,7 +2511,9 @@ impl NativeAccess for AutoRestoredCanvas<'_> {
     fn native(&self) -> &SkAutoCanvasRestore {
         &self.restore
     }
+}
 
+impl NativeAccessMut for AutoRestoredCanvas<'_> {
     fn native_mut(&mut self) -> &mut SkAutoCanvasRestore {
         &mut self.restore
     }
@@ -2451,7 +2546,7 @@ impl AutoCanvasRestore {
     /// Returns utility to restore [`Canvas`] state on destructor
     pub fn guard(canvas: &Canvas, do_save: bool) -> AutoRestoredCanvas {
         let restore = construct(|acr| unsafe {
-            sb::C_SkAutoCanvasRestore_Construct(acr, canvas.native_mut(), do_save)
+            sb::C_SkAutoCanvasRestore_Construct(acr, canvas.native_ptr(), do_save)
         });
 
         AutoRestoredCanvas { canvas, restore }

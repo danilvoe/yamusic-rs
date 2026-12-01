@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Какая вкладка «Книг и подкастов» открыта. `Liked` — серверная «Моя
-/// полка»: в ней сразу и книги, и подкасты, без ленты.
+/// полка»: «Недавно прослушано» и «Любимое» из ванильного `Api::bookshelf`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shelf {
     Books,
@@ -56,7 +56,7 @@ impl Shelf {
         match target.trim() {
             "shelf:books" | "landing:non_music" | "landing:non_music:0" => Some(Self::Books),
             "shelf:podcasts" | "landing:non_music:1" => Some(Self::Podcasts),
-            "shelf:my" | "bookshelf" => Some(Self::Liked),
+            "shelf" | "shelf:my" | "bookshelf" => Some(Self::Liked),
             _ => None,
         }
     }
@@ -68,6 +68,18 @@ fn is_bookshelf_url(target: &str) -> bool {
     target
         .strip_prefix("url:")
         .is_some_and(|url| url.trim_end_matches('/').ends_with("/non-music/bookshelf"))
+}
+
+/// Цели, для которых у порта пока нет своего экрана: открываем страницу в
+/// браузере, как до merge, когда такие ссылки приходили как `url:`.
+pub(crate) fn web_page(target: &str) -> Option<String> {
+    match target {
+        "new-episodes" => Some("https://music.yandex.ru/non-music/bookshelf/new-episodes".into()),
+        target => target
+            .strip_prefix("nm-category:")
+            .filter(|id| !id.is_empty() && !id.contains('/'))
+            .map(|id| format!("https://music.yandex.ru/non-music/category/{id}/albums")),
+    }
 }
 
 const SKELETON: &str = "/landing/skeleton/non_music?showWizard=false";
@@ -302,7 +314,7 @@ pub fn activate(row: i32) {
             }
             Action::Card { section, index } => {
                 let card = st.sections.get(section)?.cards.get(index)?.clone();
-                Some((st.player.clone(), st.ui.clone(), Activated::Card(card)))
+                Some((st.player.clone(), st.ui.clone(), Activated::Card(Box::new(card))))
             }
         }
     });
@@ -322,7 +334,7 @@ pub fn activate(row: i32) {
 
 enum Activated {
     Track { title: String, tracks: Vec<Track>, index: usize },
-    Card(LCard),
+    Card(Box<LCard>),
 }
 
 fn play_list(player: &Player, source: Source, tracks: Vec<Track>, start: usize) {
@@ -349,6 +361,10 @@ fn card_action(player: &Player, ui: &App, card: &LCard) {
     }
     if is_bookshelf_url(target) {
         open(Shelf::Liked);
+        return;
+    }
+    if let Some(shelf) = Shelf::from_target(target) {
+        open(shelf);
         return;
     }
     if let Some(rest) = target.strip_prefix("playlist:") {
@@ -473,16 +489,43 @@ fn liked_cards(albums: Vec<Album>, shelf: Shelf) -> Vec<LCard> {
         .collect()
 }
 
+/// Серверная карточка → карточка ленты. Поля, которых у неё нет, — по умолчанию.
+fn lcard(c: api::Card) -> LCard {
+    LCard {
+        title: c.title,
+        subtitle: c.subtitle,
+        sub2: c.year,
+        covers: c.covers,
+        round: c.round,
+        explicit: c.explicit,
+        likes: c.likes,
+        target: c.target,
+        kind: c.kind,
+        ..Default::default()
+    }
+}
+
 /// Скелет и блоки в одном фоновом потоке. Ошибка отдельного блока не ломает
 /// всю ленту: такой блок просто пропускается.
 fn load(api: &Api, shelf: Shelf, uid: String) -> Result<Vec<Section>, String> {
+    // «Моя полка»: разбиение на «Недавно прослушано» и «Любимое» отдаёт
+    // ванильный `Api::bookshelf`, своей выборки любимых альбомов не нужно.
+    if shelf == Shelf::Liked {
+        let parts = api.bookshelf().map_err(|e| format!("Не удалось загрузить полку: {e}"))?;
+        return Ok(parts
+            .into_iter()
+            .filter(|(_, cards)| !cards.is_empty())
+            .map(|(title, cards)| Section {
+                title: if title.trim().is_empty() { shelf.title().into() } else { title },
+                tracks: Vec::new(),
+                cards: cards.into_iter().map(lcard).collect(),
+            })
+            .collect());
+    }
+
     let mut sections = Vec::new();
     if let Some(liked) = liked_section(api, &uid, shelf) {
         sections.push(liked);
-    }
-    // «Моя полка» — только любимые книги и подкасты, серверная лента не нужна.
-    if shelf == Shelf::Liked {
-        return Ok(sections);
     }
 
     let v = api
@@ -722,7 +765,7 @@ fn show_error(ui: &App, message: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{block_title, build_feed, is_bookshelf_url, liked_cards, Action, Section, Shelf};
+    use super::{block_title, build_feed, is_bookshelf_url, lcard, liked_cards, web_page, Action, Section, Shelf};
     use crate::api::Album;
     use crate::landing::{BlockDef, LCard};
 
@@ -739,6 +782,7 @@ mod tests {
             label_id: None,
             artist_cover: None,
             artist_list: Vec::new(),
+            about: None,
         }
     }
 
@@ -765,6 +809,7 @@ mod tests {
         assert_eq!(Shelf::from_target("landing:non_music:1"), Some(Shelf::Podcasts));
         assert_eq!(Shelf::from_target("shelf:my"), Some(Shelf::Liked));
         assert_eq!(Shelf::from_target("bookshelf"), Some(Shelf::Liked));
+        assert_eq!(Shelf::from_target("shelf"), Some(Shelf::Liked));
         assert_eq!(Shelf::from_target("album:1"), None);
         assert_eq!(Shelf::from_target(""), None);
     }
@@ -776,6 +821,21 @@ mod tests {
         assert!(!is_bookshelf_url("url:https://music.yandex.ru/non-music/bookshelf/new-episodes"));
         assert!(!is_bookshelf_url("url:https://music.yandex.ru/non-music/books"));
         assert!(!is_bookshelf_url("album:1"));
+    }
+
+    #[test]
+    fn unsupported_web_targets_open_in_browser() {
+        assert_eq!(
+            web_page("new-episodes").as_deref(),
+            Some("https://music.yandex.ru/non-music/bookshelf/new-episodes")
+        );
+        assert_eq!(
+            web_page("nm-category:comedy_funny_talks").as_deref(),
+            Some("https://music.yandex.ru/non-music/category/comedy_funny_talks/albums")
+        );
+        assert_eq!(web_page("nm-category:"), None);
+        assert_eq!(web_page("nm-category:a/b"), None);
+        assert_eq!(web_page("album:1"), None);
     }
 
     #[test]
@@ -799,6 +859,27 @@ mod tests {
         assert_eq!(shelf.len(), 2);
         assert_eq!(shelf[0].target, "album:1");
         assert_eq!(shelf[1].target, "album:2");
+    }
+
+    #[test]
+    fn bookshelf_card_keeps_fields() {
+        let card = lcard(crate::api::Card {
+            title: "Книга".into(),
+            subtitle: "Автор".into(),
+            year: "12 глав".into(),
+            likes: None,
+            covers: vec!["cover".into()],
+            round: false,
+            explicit: true,
+            target: "album:1".into(),
+            kind: "audiobook".into(),
+        });
+        assert_eq!(card.title, "Книга");
+        assert_eq!(card.subtitle, "Автор");
+        assert_eq!(card.sub2, "12 глав");
+        assert_eq!(card.target, "album:1");
+        assert_eq!(card.kind, "audiobook");
+        assert!(card.explicit);
     }
 
     #[test]

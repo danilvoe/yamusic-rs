@@ -1,3 +1,6 @@
+//! Describes the typeface and style of a font; a [`Typeface`] is used by [`crate::Font`] to draw
+//! text.
+
 use std::{fmt, io, ptr};
 
 use skia_bindings::{self as sb, SkRefCntBase, SkTypeface, SkTypeface_LocalizedStrings};
@@ -124,6 +127,8 @@ impl Typeface {
         unsafe { self.native().isSyntheticOblique() }
     }
 
+    /// Returns a 32bit value for this typeface, unique for the underlying font data.
+    /// Will never return 0.
     pub fn unique_id(&self) -> TypefaceId {
         self.native().fUniqueID
     }
@@ -132,8 +137,8 @@ impl Typeface {
     ///
     /// `None` does not compare equal to any typeface.
     ///
-    /// - `face_a`: first typeface.
-    /// - `face_b`: second typeface.
+    /// - `face_a` first typeface.
+    /// - `face_b` second typeface.
     // Decided not to support PartialEq instead of this function,
     // because Skia does not support the operator ==.
     pub fn equal(face_a: impl AsRef<Typeface>, face_b: impl AsRef<Typeface>) -> bool {
@@ -145,23 +150,23 @@ impl Typeface {
     /// If `arguments` does not supply a value for some font parameter, the value from this
     /// typeface is used.
     ///
-    /// - `arguments`: clone parameters to apply.
+    /// - `arguments` clone parameters to apply.
     pub fn clone_with_arguments(&self, arguments: &FontArguments) -> Option<Typeface> {
         Typeface::from_ptr(unsafe { sb::C_SkTypeface_makeClone(self.native(), arguments.native()) })
     }
 
     /// Writes a signature sufficient to reconstruct a typeface referencing the same font.
     ///
-    /// - `write`: destination stream.
-    /// - `behavior`: controls whether font data is included.
+    /// - `write` destination stream.
+    /// - `behavior` controls whether font data is included.
     pub fn serialize_stream(&self, mut write: impl io::Write, behavior: SerializeBehavior) {
         let mut stream = RustWStream::new(&mut write);
-        unsafe { sb::C_SkTypeface_serialize2(self.native(), stream.stream_mut(), behavior) }
+        unsafe { sb::C_SkTypeface_serialize2(self.native(), stream.stream_ptr(), behavior) }
     }
 
     /// Returns serialized typeface data.
     ///
-    /// - `behavior`: controls whether font data is included.
+    /// - `behavior` controls whether font data is included.
     // TODO: return Data as impl Deref<[u8]> / Borrow<[u8]> here?
     pub fn serialize(&self, behavior: SerializeBehavior) -> Data {
         Data::from_ptr(unsafe { sb::C_SkTypeface_serialize(self.native(), behavior) }).unwrap()
@@ -173,8 +178,8 @@ impl Typeface {
     ///
     /// Goes through all registered typeface factories and `last_resort_mgr` when provided.
     ///
-    /// - `data`: serialized typeface bytes.
-    /// - `last_resort_mgr`: optional fallback font manager.
+    /// - `data` serialized typeface bytes.
+    /// - `last_resort_mgr` optional fallback font manager.
     pub fn make_deserialize(
         mut data: impl io::Read,
         last_resort_mgr: impl Into<Option<FontMgr>>,
@@ -182,7 +187,7 @@ impl Typeface {
         let mut stream = RustStream::new(&mut data);
         Typeface::from_ptr(unsafe {
             sb::C_SkTypeface_MakeDeserialize(
-                stream.stream_mut(),
+                stream.stream_ptr(),
                 last_resort_mgr.into().into_ptr_or_null(),
             )
         })
@@ -190,8 +195,8 @@ impl Typeface {
 
     /// Converts UTF-32 code points to glyph IDs.
     ///
-    /// - `uni`: UTF-32 code points.
-    /// - `glyphs`: output glyph IDs.
+    /// - `uni` UTF-32 code points.
+    /// - `glyphs` output glyph IDs.
     pub fn unichars_to_glyphs(&self, uni: &[Unichar], glyphs: &mut [GlyphId]) {
         unsafe {
             sb::C_SkTypeface_unicharsToGlyphs(
@@ -206,16 +211,16 @@ impl Typeface {
 
     /// Converts UTF-8 text to glyph IDs.
     ///
-    /// - `str`: input text.
-    /// - `glyphs`: output glyph IDs.
+    /// - `str` input text.
+    /// - `glyphs` output glyph IDs.
     pub fn str_to_glyphs(&self, str: impl AsRef<str>, glyphs: &mut [GlyphId]) -> usize {
         self.text_to_glyphs(str.as_ref(), glyphs)
     }
 
     /// Converts encoded text to glyph IDs.
     ///
-    /// - `text`: encoded text input.
-    /// - `glyphs`: output glyph IDs.
+    /// - `text` encoded text input.
+    /// - `glyphs` output glyph IDs.
     pub fn text_to_glyphs(&self, text: impl EncodedText, glyphs: &mut [GlyphId]) -> usize {
         let (ptr, size, encoding) = text.as_raw();
         unsafe {
@@ -234,7 +239,7 @@ impl Typeface {
     ///
     /// Returns `0` when the code point is not supported.
     ///
-    /// - `unichar`: Unicode code point.
+    /// - `unichar` Unicode code point.
     pub fn unichar_to_glyph(&self, unichar: Unichar) -> GlyphId {
         unsafe { self.native().unicharToGlyph(unichar) }
     }
@@ -267,7 +272,7 @@ impl Typeface {
     ///
     /// Returns `None` if the table is not present.
     ///
-    /// - `tag`: table tag.
+    /// - `tag` table tag.
     pub fn get_table_size(&self, tag: FontTableTag) -> Option<usize> {
         let size = unsafe { self.native().getTableSize(tag) };
         if size != 0 { Some(size) } else { None }
@@ -277,8 +282,8 @@ impl Typeface {
     ///
     /// Returns the number of bytes copied.
     ///
-    /// - `tag`: table tag.
-    /// - `data`: destination buffer.
+    /// - `tag` table tag.
+    /// - `data` destination buffer.
     pub fn get_table_data(&self, tag: FontTableTag, data: &mut [u8]) -> usize {
         unsafe {
             self.native()
@@ -290,7 +295,7 @@ impl Typeface {
     ///
     /// Returns `None` if the table is not found.
     ///
-    /// - `tag`: table tag.
+    /// - `tag` table tag.
     pub fn copy_table_data(&self, tag: FontTableTag) -> Option<Data> {
         Data::from_ptr(unsafe { sb::C_SkTypeface_copyTableData(self.native(), tag) })
     }
@@ -307,8 +312,8 @@ impl Typeface {
     ///
     /// Adjustments are in design units relative to units-per-em.
     ///
-    /// - `glyphs`: input glyph run.
-    /// - `adjustments`: output adjustments; length should be `glyphs.len() - 1`.
+    /// - `glyphs` input glyph run.
+    /// - `adjustments` output adjustments; length should be `glyphs.len() - 1`.
     // note: adjustments slice length must be equal to glyph's len - 1.
     pub fn get_kerning_pair_adjustments(
         &self,
@@ -408,11 +413,42 @@ impl Typeface {
     // TODO: Register()
 }
 
+/// A raw CoreText `CTFontRef`.
+///
+/// Cast from or to the `CTFont` type of the CoreText crate of your choice.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))]
+pub type CTFontRef = *const std::ffi::c_void;
+
+/// ports/SkTypeface_mac.h
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))]
+impl Typeface {
+    /// Returns a new reference to the typeface for the specified `CTFontRef`.
+    ///
+    /// Skia retains `font`; the caller keeps its own reference.
+    ///
+    /// # Safety
+    ///
+    /// `font` must be a valid, non-null `CTFontRef`.
+    pub unsafe fn from_ct_font(font: CTFontRef) -> Option<Typeface> {
+        Typeface::from_ptr(unsafe { sb::C_SkMakeTypefaceFromCTFont(font) })
+    }
+
+    /// Returns the platform-specific `CTFontRef` of this typeface, or `None` if it is not backed
+    /// by CoreText.
+    ///
+    /// The returned reference is borrowed: it is released when this typeface is destroyed, so
+    /// retain it to keep it alive longer.
+    pub fn ct_font(&self) -> Option<CTFontRef> {
+        let font = unsafe { sb::C_SkTypeface_GetCTFontRef(self.native()) };
+        (!font.is_null()).then_some(font)
+    }
+}
+
 pub type LocalizedStringsIter = RefHandle<SkTypeface_LocalizedStrings>;
 
-impl NativeDrop for SkTypeface_LocalizedStrings {
-    fn drop(&mut self) {
-        unsafe { sb::C_SkTypeface_LocalizedStrings_unref(self) }
+impl NativeDelete for SkTypeface_LocalizedStrings {
+    unsafe fn delete(ptr: *mut Self) {
+        unsafe { sb::C_SkTypeface_LocalizedStrings_unref(ptr) }
     }
 }
 
@@ -431,7 +467,7 @@ impl Iterator for LocalizedStringsIter {
         let mut language = interop::String::default();
         unsafe {
             sb::C_SkTypeface_LocalizedStrings_next(
-                self.native_mut(),
+                self.native_ptr(),
                 string.native_mut(),
                 language.native_mut(),
             )
@@ -508,6 +544,120 @@ mod tests {
             assert!(!data.is_empty());
         } else {
             println!("On this platform the default font does not supply existing font data.");
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))]
+    mod ct_font {
+        use std::ffi::{CString, c_char, c_void};
+
+        use crate::{FontMgr, FontStyle, Typeface};
+
+        type CFTypeRef = *const c_void;
+        const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFStringCreateWithCString(
+                alloc: CFTypeRef,
+                c_str: *const c_char,
+                encoding: u32,
+            ) -> CFTypeRef;
+            fn CFStringGetCString(
+                the_string: CFTypeRef,
+                buffer: *mut c_char,
+                buffer_size: isize,
+                encoding: u32,
+            ) -> u8;
+            fn CFEqual(cf1: CFTypeRef, cf2: CFTypeRef) -> u8;
+            fn CFRelease(cf: CFTypeRef);
+        }
+
+        #[link(name = "CoreText", kind = "framework")]
+        unsafe extern "C" {
+            fn CTFontCreateWithName(name: CFTypeRef, size: f64, matrix: *const c_void)
+            -> CFTypeRef;
+            fn CTFontCopyPostScriptName(font: CFTypeRef) -> CFTypeRef;
+        }
+
+        fn create_ct_font(postscript_name: &str) -> CFTypeRef {
+            let name = CString::new(postscript_name).unwrap();
+            unsafe {
+                let name = CFStringCreateWithCString(
+                    std::ptr::null(),
+                    name.as_ptr(),
+                    K_CF_STRING_ENCODING_UTF8,
+                );
+                assert!(!name.is_null());
+                let font = CTFontCreateWithName(name, 12.0, std::ptr::null());
+                CFRelease(name);
+                assert!(!font.is_null());
+                font
+            }
+        }
+
+        fn postscript_name(font: CFTypeRef) -> String {
+            let mut buffer = [0 as c_char; 256];
+            unsafe {
+                let name = CTFontCopyPostScriptName(font);
+                let ok = CFStringGetCString(
+                    name,
+                    buffer.as_mut_ptr(),
+                    buffer.len() as isize,
+                    K_CF_STRING_ENCODING_UTF8,
+                );
+                CFRelease(name);
+                assert_ne!(ok, 0);
+                std::ffi::CStr::from_ptr(buffer.as_ptr())
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        }
+
+        fn round_trip(postscript_name_in: &str, family_name: &str) -> Typeface {
+            let font = create_ct_font(postscript_name_in);
+            // CoreText silently substitutes a fallback for unknown names.
+            assert_eq!(postscript_name(font), postscript_name_in);
+
+            let tf = unsafe { Typeface::from_ct_font(font) }.unwrap();
+            assert_eq!(tf.family_name(), family_name);
+            let tf_font = tf.ct_font().unwrap();
+            assert_ne!(unsafe { CFEqual(tf_font, font) }, 0);
+
+            // Skia keeps its own reference.
+            unsafe { CFRelease(font) };
+            assert_eq!(postscript_name(tf.ct_font().unwrap()), postscript_name_in);
+
+            let tf2 = unsafe { Typeface::from_ct_font(tf_font) }.unwrap();
+            assert!(Typeface::equal(&tf, &tf2));
+            assert_eq!(tf2.ct_font(), Some(tf_font));
+            tf
+        }
+
+        #[test]
+        fn default_typeface_round_trip() {
+            let tf = FontMgr::new()
+                .legacy_make_typeface(None, FontStyle::normal())
+                .unwrap();
+            let font = tf.ct_font().unwrap();
+            let tf2 = unsafe { Typeface::from_ct_font(font) }.unwrap();
+            assert!(Typeface::equal(&tf, &tf2));
+            assert_eq!(tf2.ct_font(), Some(font));
+        }
+
+        #[test]
+        fn named_typeface_round_trip() {
+            let tf = round_trip("Helvetica", "Helvetica");
+            let (data, _) = tf.to_font_bytes().unwrap();
+            assert!(!data.is_empty());
+        }
+
+        /// PingFang SC is a face of a system font collection (PingFang*.ttc).
+        #[test]
+        fn ttc_typeface_round_trip() {
+            let tf = round_trip("PingFangSC-Regular", "PingFang SC");
+            let glyph = tf.unichar_to_glyph('\u{4e2d}' as i32);
+            assert_ne!(glyph, 0);
         }
     }
 }

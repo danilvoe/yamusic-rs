@@ -1,3 +1,5 @@
+//! Utility functions for paths, e.g. computing the filled equivalent of a stroked path.
+
 use crate::{Matrix, Paint, Path, PathBuilder, Rect, prelude::*};
 use skia_bindings as sb;
 
@@ -24,7 +26,7 @@ pub fn fill_path_with_paint<'a>(
         sb::C_PathUtils_FillPathWithPaint(
             src.native(),
             paint.native(),
-            dst.native_mut(),
+            dst.native_ptr(),
             cull_rect.native_ptr_or_null(),
             matrix.native(),
         )

@@ -21,7 +21,6 @@ mod color_type;
 mod context;
 pub mod contour_measure;
 mod coverage_mode;
-mod cpu_recorder;
 mod cubic_map;
 mod data;
 mod data_table;
@@ -45,7 +44,7 @@ mod image_info;
 mod m44;
 mod mask_filter;
 pub mod matrix;
-mod mesh;
+pub mod mesh;
 mod milestone;
 pub mod paint;
 pub mod path;
@@ -126,12 +125,12 @@ pub use image_info::*;
 pub use m44::*;
 pub use mask_filter::*;
 pub use matrix::Matrix;
+pub use mesh::{Mesh, MeshSpecification, meshes};
 pub use milestone::*;
 pub use paint::Paint;
 pub use tile_mode::*;
 // We keep these around for the time being.
 pub use arc::Arc;
-pub use cpu_recorder::cpu;
 pub use paint::Cap as PaintCap;
 pub use paint::Join as PaintJoin;
 pub use paint::Style as PaintStyle;
@@ -192,11 +191,14 @@ pub trait QuickReject<T> {
 }
 
 pub mod shaders {
+    //! Shader factory functions and [`Shader`] convenience constructors, re-exported from
+    //! [`crate::shader::shaders`].
     pub use super::shader::shaders::*;
     use crate::{ISize, Shader, prelude::*, scalar};
     use skia_bindings as sb;
 
     impl Shader {
+        /// Creates fractal Perlin noise. See [`self::fractal_noise()`] for details.
         pub fn fractal_perlin_noise(
             base_frequency: (scalar, scalar),
             num_octaves: usize,
@@ -206,6 +208,7 @@ pub mod shaders {
             fractal_noise(base_frequency, num_octaves, seed, tile_size)
         }
 
+        /// Creates Perlin turbulence. See [`self::turbulence()`] for details.
         pub fn turbulence_perlin_noise(
             base_frequency: (scalar, scalar),
             num_octaves: usize,
@@ -216,6 +219,18 @@ pub mod shaders {
         }
     }
 
+    /// Creates Perlin noise of the given type (fractal noise or turbulence — see
+    /// [`self::turbulence()`]).
+    /// Both base frequencies (X and Y) have a usual range of (0..1) and must be non-negative.
+    ///
+    /// The number of octaves provided should be fairly small, with a limit of 255 enforced.
+    /// Each octave doubles the frequency, so 10 octaves would produce noise from
+    /// `base_frequency` * 1, * 2, * 4, ..., * 512, which quickly yields insignificantly small
+    /// periods and resembles regular unstructured noise rather than Perlin noise.
+    ///
+    /// If `tile_size` is `Some` and not empty, the tile size parameter will be used to modify
+    /// the frequencies so that the noise will be tileable for the given tile size. If
+    /// `tile_size` is `None` or empty, the frequencies will be used as is without modification.
     pub fn fractal_noise(
         base_frequency: (scalar, scalar),
         num_octaves: usize,
@@ -233,6 +248,8 @@ pub mod shaders {
         })
     }
 
+    /// Creates Perlin turbulence, see [`self::fractal_noise()`] for the parameter
+    /// semantics.
     pub fn turbulence(
         base_frequency: (scalar, scalar),
         num_octaves: usize,

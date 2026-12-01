@@ -1,4 +1,5 @@
 pub mod pdf {
+    //! Generating PDF (Portable Document Format) output via Skia's PDF backend (see [`crate::Document`]).
     use std::{ffi::CString, fmt, io, marker::PhantomData, mem, ptr};
 
     use skia_bindings::{
@@ -159,6 +160,9 @@ pub mod pdf {
         fn native(&self) -> &SkPDF_StructureElementNode {
             unsafe { self.0.as_ref() }
         }
+    }
+
+    impl NativeAccessMut for StructureElementNode<'_> {
         fn native_mut(&mut self) -> &mut SkPDF_StructureElementNode {
             unsafe { self.0.as_mut() }
         }
@@ -448,7 +452,7 @@ pub mod pdf {
 
         let mut stream = RustWStream::new(writer);
         let document = RCHandle::from_ptr(unsafe {
-            sb::C_SkPDF_MakeDocument(stream.stream_mut(), md.native())
+            sb::C_SkPDF_MakeDocument(stream.stream_ptr(), md.native())
         })
         .unwrap();
 
@@ -474,6 +478,7 @@ pub mod pdf {
     }
 
     pub mod node_id {
+        //! Constants identifying nodes in the PDF structure tree, used for tagged and accessible PDF output.
         pub const NOTHING: i32 = 0;
         pub const OTHER_ARTIFACT: i32 = -1;
         pub const PAGINATION_ARTIFACT: i32 = -2;
@@ -496,7 +501,7 @@ pub mod pdf {
     /// - `node_id` - The node ID for subsequent drawing commands.
     pub fn set_node_id(canvas: &Canvas, node_id: i32) {
         unsafe {
-            sb::C_SkPDF_SetNodeId(canvas.native_mut(), node_id);
+            sb::C_SkPDF_SetNodeId(canvas.native_ptr(), node_id);
         }
     }
 }

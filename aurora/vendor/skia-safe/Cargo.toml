@@ -11,9 +11,9 @@
 
 [package]
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 name = "skia-safe"
-version = "0.153.3"
+version = "0.157.0"
 authors = ["Armin Sander <armin@replicator.org>"]
 build = false
 autolib = false
@@ -184,12 +184,16 @@ name = "lottie"
 path = "examples/lottie/main.rs"
 
 [[example]]
+name = "mesh"
+path = "examples/mesh/main.rs"
+
+[[example]]
 name = "metal-window"
 path = "examples/metal-window/main.rs"
 
 [[example]]
-name = "metal-window2"
-path = "examples/metal-window2/main.rs"
+name = "metal-window-graphite"
+path = "examples/metal-window-graphite/main.rs"
 
 [[example]]
 name = "svg"
@@ -200,8 +204,20 @@ name = "vulkan-window"
 path = "examples/vulkan-window/main.rs"
 
 [[test]]
+name = "async_rescale_and_read_pixels_yuv420"
+path = "tests/async_rescale_and_read_pixels_yuv420.rs"
+
+[[test]]
 name = "codec"
 path = "tests/codec.rs"
+
+[[test]]
+name = "cpu_recorder"
+path = "tests/cpu_recorder.rs"
+
+[[test]]
+name = "mesh_gpu"
+path = "tests/mesh_gpu.rs"
 
 [[test]]
 name = "send_sync"
@@ -210,6 +226,10 @@ path = "tests/send_sync.rs"
 [[test]]
 name = "shaper"
 path = "tests/shaper.rs"
+
+[[test]]
+name = "vulkan_device_features"
+path = "tests/vulkan_device_features.rs"
 
 [dependencies.base64]
 version = "0.23.0"
@@ -223,7 +243,7 @@ version = "2.3.1"
 optional = true
 
 [dependencies.skia-bindings]
-version = "=0.153.3"
+version = "=0.157.0"
 default-features = false
 
 [dependencies.skia-svg-macros]
@@ -262,9 +282,17 @@ version = "1.1"
 
 [dev-dependencies.winit]
 version = "0.30.2"
+features = [
+    "rwh_06",
+    "x11",
+    "wayland",
+    "wayland-dlopen",
+    "wayland-csd-adwaita-notitle",
+]
+default-features = false
 
 [dev-dependencies.zip]
-version = "8.1"
+version = "9.0"
 
 [target.'cfg(all(not(target_os = "android"), not(target_os = "emscripten"), not(target_os = "ios")))'.dev-dependencies.ash]
 version = "^0.38.0"
