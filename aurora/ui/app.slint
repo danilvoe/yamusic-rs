@@ -3283,7 +3283,7 @@ component ArtistPage inherits Rectangle {
             Rectangle {
                 x: 0;
                 y: 2px;
-                width: 96px;
+                width: 88px;
                 height: 40px;
                 border-radius: 20px;
                 background: artist-back-ta.pressed ? Theme.pressed : Theme.card;
@@ -3306,8 +3306,8 @@ component ArtistPage inherits Rectangle {
                 }
             }
             Text {
-                x: 104px;
-                width: parent.width - 104px - (root.view == 0 ? 124px : 0px);
+                x: 96px;
+                width: parent.width - 96px;
                 height: parent.height;
                 text: root.view == 1 ? "Все треки" : root.view == 2 ? "Все альбомы" : "Исполнитель";
                 color: Theme.text;
@@ -3316,12 +3316,18 @@ component ArtistPage inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if root.view == 0: Rectangle {
-                x: parent.width - 116px;
-                y: 2px;
-                width: 116px;
-                height: 40px;
-                border-radius: 20px;
+        }
+
+        // Действие «Закрепить» отдельной строкой, как в деталке коллекции:
+        // в шапке оно не оставляло места заголовку и он обрезался до «Испол…».
+        if root.view == 0: HorizontalLayout {
+            height: 38px;
+            spacing: 8px;
+
+            Rectangle {
+                width: 118px;
+                height: 38px;
+                border-radius: 19px;
                 background: artist-pin-ta.pressed ? Theme.pressed : Theme.card;
                 Text {
                     text: root.pinned ? "Открепить" : "Закрепить";
