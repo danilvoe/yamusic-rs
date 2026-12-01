@@ -409,6 +409,7 @@ pub fn retry_failed() { /* повторить запрос после 401 */ }
 | Сеть/токен сломались после выхода | старый поток дописал данные | `LOGIN_GEN`, `session::invalidate`, `clear()` экранов |
 | RPM не читается устройством | хостовый rpmbuild ALT | PSDK `rpmbuild` + `rpmsign-external` + `rpm-validator` |
 | Валидатор ругается на библиотеку | нет в allowed-списке | dlopen + `Requires`/`__requires_exclude`, не тащить лишнее |
+| MPRIS-команды «не доходят» | `dbus-send` без `--print-reply` шлёт `NO_REPLY_EXPECTED`, песочница его не доставляет | проверять с `--print-reply`; не считать это багом плеера |
 | Файлы не переживают удаление | APM стирает data-каталог | офлайн-кэш в `~/.local/share/ru.lifeteo/yamusicrs`, не в `~/Music` |
 
 Дополнительно:
