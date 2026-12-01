@@ -717,7 +717,7 @@ fn show_error(ui: &App, message: String) {
     crate::session::note_error(&message);
     ui.set_shelf_rows(ModelRc::default());
     ui.set_shelf_loading(false);
-    ui.set_shelf_error(message.into());
+    ui.set_shelf_error(crate::netmsg::friendly(&message).into());
 }
 
 #[cfg(test)]

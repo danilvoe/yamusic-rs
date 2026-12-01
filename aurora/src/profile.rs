@@ -576,7 +576,7 @@ fn show_error(ui: &App, message: String) {
     crate::session::note_error(&message);
     let p = ui.global::<Profile>();
     p.set_loading(false);
-    p.set_error(message.into());
+    p.set_error(crate::netmsg::friendly(&message).into());
     p.set_playlists(ModelRc::default());
     p.set_history(ModelRc::default());
 }

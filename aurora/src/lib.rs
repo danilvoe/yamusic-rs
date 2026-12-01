@@ -78,6 +78,8 @@ mod lyrics;
 #[allow(dead_code)]
 mod media;
 mod mood;
+mod netmsg;
+mod netretry;
 mod nonmusic;
 mod offline;
 mod output;
@@ -315,14 +317,16 @@ fn sync_now(ui: &App, player: &Player) {
     let wave_target = pins::wave_target(&s.source);
     ui.set_wave_can_pin(wave_target.is_some());
     ui.set_wave_pinned(wave_target.as_deref().is_some_and(pins::is_pinned));
-    let status = match &s.status {
-        Status::LoggedOut => "",
-        Status::Connecting => "Подключаемся…",
-        Status::Ready if s.track.is_none() => "Можно включить «Мою волну»",
-        Status::Ready => "",
-        Status::Failed(e) => e.as_str(),
+    let status = match s.error.as_ref() {
+        Some((e, _)) => netmsg::friendly(e),
+        None => match &s.status {
+            Status::LoggedOut => String::new(),
+            Status::Connecting => "Подключаемся…".to_string(),
+            Status::Ready if s.track.is_none() => "Можно включить «Мою волну»".to_string(),
+            Status::Ready => String::new(),
+            Status::Failed(e) => netmsg::friendly(e),
+        },
     };
-    let status = s.error.as_ref().map(|(e, _)| e.as_str()).unwrap_or(status);
     now.set_status(status.into());
     now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
     // Кнопка «⇩» показывает, качается ли текущий трек и лежит ли он в кэше.
@@ -459,6 +463,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     offline::clear();
     ui.global::<Now>().set_wave_starting(false);
     reset_wave_start();
+    netretry::clear();
     {
         let downloads = ui.global::<Downloads>();
         downloads.set_busy(false);
@@ -527,7 +532,12 @@ fn start_login(ui: &App, player: Player, notice: &str) {
             let set = |code: String, hint: String| set_login_screen(&weak, gen, code, hint);
             let dc = match auth::device_code() {
                 Ok(dc) => dc,
-                Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
+                Err(e) => {
+                    return set(
+                        String::new(),
+                        netmsg::friendly(&format!("Не удалось получить код: {e}")),
+                    )
+                }
             };
             log(format!("вход: код устройства {}", dc.user_code));
             set(
@@ -546,7 +556,12 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                 }
                 match auth::poll(&dc.device_code) {
                     auth::Poll::Pending => continue,
-                    auth::Poll::Failed(e) => return set(String::new(), format!("Вход не удался: {e}")),
+                    auth::Poll::Failed(e) => {
+                        return set(
+                            String::new(),
+                            netmsg::friendly(&format!("Вход не удался: {e}")),
+                        )
+                    }
                     auth::Poll::Done(token) => {
                         let mut cfg = config::Config::load();
                         cfg.token = Some(token.access.clone());
@@ -908,6 +923,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if ui.get_shelf_open() {
                 nonmusic::ensure_loaded();
             }
+            // Короткий обрыв сети: повторяем видимый экран без нажатия.
+            netretry::tick(&ui, || start_login(&ui, player.clone(), ""));
         });
     }
 

@@ -198,7 +198,7 @@ fn finish_error(seq: u64, message: String) {
     if let Some(ui) = ui {
         let now = ui.global::<Now>();
         now.set_about_loading(false);
-        now.set_about_error(message.into());
+        now.set_about_error(crate::netmsg::friendly(&message).into());
         now.set_about_rows(ModelRc::default());
     }
 }

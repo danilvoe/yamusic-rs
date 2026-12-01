@@ -674,7 +674,7 @@ fn finish_error(seq: u64, id: &str, message: String) {
     crate::session::note_error(&message);
     ui.set_artist_open(true);
     ui.set_artist_loading(false);
-    ui.set_artist_error(message.into());
+    ui.set_artist_error(crate::netmsg::friendly(&message).into());
     ui.set_artist_tracks(ModelRc::default());
     ui.set_artist_albums(ModelRc::default());
     ui.set_artist_similar(ModelRc::default());
@@ -917,7 +917,7 @@ fn show_list_error(ui: &App, message: String) {
     log(format!("исполнитель: {message}"));
     crate::session::note_error(&message);
     ui.set_artist_list_loading(false);
-    ui.set_artist_list_error(message.into());
+    ui.set_artist_list_error(crate::netmsg::friendly(&message).into());
 }
 
 /// Слушать все треки исполнителя: список догружается целиком в фоне.

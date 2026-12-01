@@ -632,7 +632,7 @@ fn show_error(ui: &App, message: String) {
     crate::session::note_error(&message);
     ui.set_home_rows(ModelRc::default());
     ui.set_home_loading(false);
-    ui.set_home_error(message.into());
+    ui.set_home_error(crate::netmsg::friendly(&message).into());
 }
 
 #[cfg(test)]

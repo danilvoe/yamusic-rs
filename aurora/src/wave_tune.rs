@@ -195,7 +195,9 @@ fn apply(seq: u64, res: Result<Vec<WaveSettingGroup>, String>, current: Vec<Stri
         Err(e) => {
             log(format!("волна: настройки не загрузились: {e}"));
             crate::session::note_error(&e);
-            ui.set_wave_error(format!("Не удалось загрузить настройки: {e}").into());
+            ui.set_wave_error(
+                crate::netmsg::friendly(&format!("Не удалось загрузить настройки: {e}")).into(),
+            );
         }
     }
 }

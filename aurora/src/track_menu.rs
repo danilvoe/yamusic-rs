@@ -245,7 +245,9 @@ fn apply_playlists(seq: u64, res: Result<(Vec<api::Playlist>, Vec<String>), Stri
         Err(e) => {
             log(format!("плейлисты: не загрузились: {e}"));
             crate::session::note_error(&e);
-            ui.set_playlist_picker_error(format!("Не удалось загрузить плейлисты: {e}").into());
+            ui.set_playlist_picker_error(
+                crate::netmsg::friendly(&format!("Не удалось загрузить плейлисты: {e}")).into(),
+            );
         }
     }
 }

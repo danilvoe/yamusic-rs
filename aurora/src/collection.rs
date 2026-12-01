@@ -878,7 +878,7 @@ fn show_error(ui: &App, message: String) {
     ui.set_collection_rows(ModelRc::default());
     ui.set_collection_loading(false);
     ui.set_collection_waiting(false);
-    ui.set_collection_error(message.into());
+    ui.set_collection_error(crate::netmsg::friendly(&message).into());
 }
 
 fn show_cards(ui: &App, images: &Images, seq: u64, items: &[(String, Card)]) {

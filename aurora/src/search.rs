@@ -126,7 +126,7 @@ pub fn submit(text: String) {
                     let message = format!("Поиск не удался: {e}");
                     log(format!("поиск: {message}"));
                     crate::session::note_error(&message);
-                    ui.set_search_error(message.into());
+                    ui.set_search_error(crate::netmsg::friendly(&message).into());
                     return;
                 }
             };
