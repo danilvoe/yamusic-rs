@@ -2155,8 +2155,10 @@ component MiniPlayer inherits Rectangle {
     }
 
     // Тап по левой части плашки открывает полноэкранный плеер; кнопки справа
-    // остаются отдельными.
+    // остаются отдельными. `x` задан явно: без него Slint центрирует элемент,
+    // и невидимая плашка заезжает на кнопку play/pause.
     TouchArea {
+        x: 0;
         width: parent.width - 104px;
         height: parent.height;
         clicked => { root.open(); }
