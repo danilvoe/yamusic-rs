@@ -121,10 +121,24 @@ echo "==> rpmbuild ($ARCH)"
 rm -rf "${ROOT}/.rpmbuild" "${ROOT}/.rpmtmp"
 mkdir -p "${ROOT}/.rpmtmp"
 
+# Для armv7hl rpmbuild берёт platform-макросы из хоста, а те ссылаются на
+# __spec_*_custom_pre, которых в конфигурации PSDK нет. Пустые хуки безопасны
+# и для остальных архитектур.
+RPM_MACROS=(--define "__spec_install_custom_pre %{nil}"
+            --define "__spec_check_custom_pre %{nil}"
+            # Хостовые platform-макросы подставляют для armv7hl Vendor=ALT,
+            # а валидатор Авроры запрещает задавать vendor.
+            --define "vendor %{nil}"
+            # Хостовые platform-макросы ALT для armv7hl подменяют
+            # __os_install_post на отсутствующий в PSDK brp-alt. Цепочка ниже
+            # повторяет штатную из PSDK/хоста (compress, strip, note).
+            --define "__os_install_post %{_rpmconfigdir}/brp-compress %{?_prefix}; %{_rpmconfigdir}/brp-strip %{__strip}; %{_rpmconfigdir}/brp-strip-static-archive %{__strip}; %{_rpmconfigdir}/brp-strip-comment-note %{__strip} %{__objdump}")
+
 if [ -x "$psdk_rpmbuild" ]; then
     LD_LIBRARY_PATH="$libpath" RPM_CONFIGDIR="$rpm_configdir" \
         "$psdk_rpmbuild" -bb \
         --target "$ARCH" \
+        "${RPM_MACROS[@]}" \
         --define "_topdir ${ROOT}/.rpmbuild" \
         --define "_tmpdir ${ROOT}/.rpmtmp" \
         --define "aurora_root ${ROOT}" \
@@ -132,6 +146,7 @@ if [ -x "$psdk_rpmbuild" ]; then
 else
     rpmbuild -bb \
         --target "$ARCH" \
+        "${RPM_MACROS[@]}" \
         --define "_topdir ${ROOT}/.rpmbuild" \
         --define "_tmpdir ${ROOT}/.rpmtmp" \
         --define "aurora_root ${ROOT}" \

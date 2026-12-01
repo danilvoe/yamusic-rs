@@ -173,6 +173,10 @@
   `build.sh` передаёт `SKIA_GN_ARGS='extra_cflags_c=["-UCRC32_ARMV8_CRC32"]'`
   (`Cross.toml` пропускает переменную в контейнер): ARM CRC-оптимизация zlib
   отключена, на скорость приложения это не влияет;
+- `build.sh` глушит хостовые rpm-макросы, которые подмешиваются к PSDK для
+  armv7hl: `__spec_install_custom_pre`, `__spec_check_custom_pre`,
+  `__os_install_post` (иначе берётся отсутствующий `brp-alt`) и `vendor`
+  (валидатор Авроры запрещает задавать Vendor);
 - в `aurora/Cargo.lock` `bindgen 0.73.2` (его требует `skia-bindings` 0.157)
   сведён на `syn 2`: у пакета требование `>=2,<4`, cargo выбирал `syn 3`, а
   `prettyplease` внутри собран с `syn 2`, и сборка падала на несовпадении

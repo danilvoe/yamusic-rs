@@ -1483,3 +1483,30 @@ audioresource/keepalive, звук и вход проверены на реаль
   Бинарник 19 МБ, armhf, sha256
   `458c516285b017ce3000e87912971d9636d65c4c3433553e425db961c93127b0`;
   `NEEDED` тот же набор разрешённых библиотек.
+
+### Журнал (2026-12-01, выпуск 1.1.11-85)
+
+- Merge `35eb89b` перенесён в ветку `aurora` fast-forward; версия в spec и
+  `aurora/Cargo.toml` поднята до 1.1.11, `Release: 85`.
+- Сборка RPM обеих архитектур через `build.sh` (cross + PSDK rpmbuild),
+  подпись `rpmsign-external`, `rpm-validator -p regular` — без ошибок:
+  - aarch64: RPM 10 539 951 Б,
+    sha256 `840ade278255b884545b3dc546c279acd64f98ef7022561c24071101b62bf4c2`;
+    бинарник в пакете `965770c0d65b558e18dd7ab7d127359f4077e395d0cba42e3a1c9030b6993dd6`;
+  - armv7hl: RPM 10 127 733 Б,
+    sha256 `32c08936cce7b8a612a7310cff80d82d24945f5cc13be8528b1adb5bef4bfac2`;
+    бинарник в пакете `6ad8eee791ae1fcb60e024d2a3bb6da99c0db57d552bec61baaf8d09746b1382`.
+  Полезная нагрузка RPM сверена с `aurora/bin/<arch>/yamusic-rs`, Vendor пуст,
+  Version 1.1.11, Release 85.
+- Для armv7hl пришлось обойти хостовые rpm-макросы: ALT-платформа подставляла
+  `brp-alt` (в PSDK его нет) и `Vendor: ALT Linux Team` (валидатор запрещает).
+  В `build.sh` добавлены пустые `__spec_*_custom_pre`, явная цепочка
+  `__os_install_post` и `vendor %{nil}`.
+- Замечание по окружению: во время первой сборки armv7hl в
+  `/etc/rpm/armv7hl-linux/macros` появился симлинк на хостовые platform-макросы
+  ALT (и `/usr/lib/rpm/platform/armv7hl-alt-linux`). Кто его создал — не
+  установлено; именно он и включал ALT-макросы. Хостовые файлы не менялись.
+- Наблюдение: `build.sh` при каждом запуске очищает `.rpmbuild`, поэтому
+  пакеты сохранены в `aurora/bin/<arch>/` (каталог в `.gitignore`).
+- Не проверено: установка и регресс на устройстве, armv7hl на Aurora 5.1,
+  публикация и тег `aurora-v1.1.11-85`.
