@@ -8,6 +8,22 @@ use std::{env, path::PathBuf};
 fn main() {
     println!("cargo:rustc-env=APP_NAME=Яндекс Музыка RS");
     println!("cargo:rustc-env=APP_DESKTOP_ID=ru.lifeteo.yamusicrs");
+    // Номер сборки — `Release` из RPM spec: в профиле показываем «1.1.9-72».
+    // Читаем файл, чтобы номер не приходилось дублировать руками.
+    let spec = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("rpm/ru.lifeteo.yamusicrs.spec");
+    println!("cargo:rerun-if-changed={}", spec.display());
+    let release = std::fs::read_to_string(&spec)
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.strip_prefix("Release:")
+                    .map(|rest| rest.trim().to_string())
+            })
+        })
+        .filter(|release| !release.is_empty())
+        .unwrap_or_else(|| "0".to_string());
+    println!("cargo:rustc-env=APP_BUILD={release}");
     slint_build::compile("ui/app.slint").expect("slint: ui/app.slint");
 
     // Если библиотеки когда-нибудь поедут рядом с приложением, rpath уже готов.

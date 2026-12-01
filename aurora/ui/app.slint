@@ -1616,10 +1616,6 @@ component ProfilePage inherits Rectangle {
                     font-size: 11px;
                     wrap: word-wrap;
                 }
-                ProfileButton {
-                    label: "Проверить звонок (MP3)";
-                    clicked => { root.test-sound(); }
-                }
                 Text {
                     text: "Версия " + root.version;
                     color: Theme.sub;

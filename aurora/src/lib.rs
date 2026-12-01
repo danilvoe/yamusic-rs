@@ -567,7 +567,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         Err(err) => log(format!("aurora: app_id {app_id}: {err}")),
     }
     intents::start(app_id.clone());
-    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    // Версия с номером сборки из spec: «1.1.9-72».
+    ui.set_version(format!("{}-{}", env!("CARGO_PKG_VERSION"), env!("APP_BUILD")).into());
     // На реальном устройстве окно рисуется под системным статус-баром.
     // На эмуляторе системной панели нет, оставляем 0. Панель занимает 44
     // физических пикселя, а Slint работает в логических: делим на scale.
