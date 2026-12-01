@@ -153,7 +153,7 @@ TrustPhone T1, Aurora 5.2.2.110 (Khabarovsk), aarch64, RPM 1.1.9-43:
   (`slint::set_xdg_app_id`), `request_redraw()` первые секунды после старта,
   две правки форка winit — `PortraitOrientation` и
   `set_buffer_transform(Normal)` — и Skia вместо software-рендерера.
-  Подробности — в `AURORA_FORK.md` и журнале `AURORA_PLAN.md`.
+  Подробности — в `AURORA_FORK.md` и журнале `AURORA_HISTORY.md`.
 - Звук и сеть: встроенный тест MP3 (сейчас без кнопки в UI) скачивает
   8,7 МБ по HTTPS и играет через `libpulse-simple`; rustls и декодирование
   MP3 в Sailjail работают.

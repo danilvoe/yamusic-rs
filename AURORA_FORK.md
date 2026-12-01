@@ -113,7 +113,7 @@
 - [x] Реальное устройство TrustPhone T1 (Aurora 5.2.2.110, aarch64): RPM
   1.1.9-10 ставится через APM и открывается на весь экран в портрете. Проверено
   скриншотом lipstick. Причины «не запускается» и исправления — в журнале
-  `AURORA_PLAN.md` (Wayland app_id, первый redraw, orientation/transform).
+  `AURORA_HISTORY.md` (Wayland app_id, первый redraw, orientation/transform).
 - [x] `open_url`: интент `OpenURI` через RuntimeManager; на устройстве
   открывает браузер по умолчанию (0.9).
 - [x] Перенос `android/ui` и рабочий MVP (фаза 2).
