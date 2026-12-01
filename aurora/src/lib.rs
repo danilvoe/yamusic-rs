@@ -78,6 +78,7 @@ mod lyrics;
 #[allow(dead_code)]
 mod media;
 mod mood;
+mod nonmusic;
 mod offline;
 mod output;
 mod profile;
@@ -418,6 +419,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     profile::clear();
     about::clear();
     home::clear();
+    nonmusic::clear();
     lyrics::clear();
     wave_tune::clear();
     track_menu::clear();
@@ -516,6 +518,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                                 let images = IMAGES.with(|i| i.clone());
                                 lyrics::start(&ui, api.clone());
                                 search::start(&ui, api.clone(), images.clone());
+                                nonmusic::start(&ui, api.clone(), images.clone(), home_player.clone());
                                 home::start(&ui, api.clone(), images.clone(), home_player);
                                 artist::start(&ui, api.clone(), images.clone(), collection_player.clone());
                                 profile::start(&ui, api.clone(), images.clone(), collection_player.clone());
@@ -616,6 +619,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let images = IMAGES.with(|i| i.clone());
         lyrics::start(&ui, api.clone());
         search::start(&ui, api.clone(), images.clone());
+        nonmusic::start(&ui, api.clone(), images.clone(), player.clone());
         home::start(&ui, api.clone(), images.clone(), player.clone());
         artist::start(&ui, api.clone(), images.clone(), player.clone());
         profile::start(&ui, api.clone(), images.clone(), player.clone());
@@ -841,6 +845,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if ui.get_tab() == 3 {
                 profile::ensure_loaded();
             }
+            if ui.get_shelf_open() {
+                nonmusic::ensure_loaded();
+            }
         });
     }
 
@@ -940,6 +947,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.global::<Now>().on_queue_menu(track_menu::open_queue);
     ui.on_home_activate(home::activate);
     ui.on_home_retry(home::retry);
+    ui.on_shelf_back(nonmusic::back);
+    ui.on_shelf_retry(nonmusic::retry);
+    ui.on_shelf_activate(nonmusic::activate);
+    ui.on_shelf_menu(nonmusic::menu);
 
     ui.on_open_url(|url| sys::open_url(&url));
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));

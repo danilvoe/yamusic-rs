@@ -187,6 +187,7 @@ fn apply(token: auth::Token, reactive: bool) {
     crate::offline::open();
     crate::set_current_api(Some(api.clone()));
     crate::home::set_api(api.clone());
+    crate::nonmusic::set_api(api.clone());
     crate::search::set_api(api.clone());
     crate::collection::set_api(api.clone());
     crate::artist::set_api(api.clone());
@@ -197,6 +198,7 @@ fn apply(token: auth::Token, reactive: bool) {
 
     // Страницы, успевшие показать 401, перезагружаются с новым ключом.
     crate::home::retry_failed();
+    crate::nonmusic::retry_failed();
     crate::search::retry_failed();
     crate::collection::retry_failed();
     crate::artist::retry_failed();

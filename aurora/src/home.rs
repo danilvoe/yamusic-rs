@@ -263,6 +263,10 @@ fn card_action(api: &Arc<Api>, player: &Player, ui: &App, card: &LCard) {
         log(format!("домашний блок: у карточки «{}» нет ссылки", card.title));
         return;
     }
+    if let Some(shelf) = crate::nonmusic::Shelf::from_target(target) {
+        crate::nonmusic::open(shelf);
+        return;
+    }
     if let Some(rest) = target.strip_prefix("playlist:") {
         let Some((uid, kind)) = rest.rsplit_once(':') else {
             log(format!("домашний блок: плохой плейлист «{target}»"));
@@ -388,7 +392,16 @@ fn load(api: &Api) -> Result<Vec<Section>, String> {
         defs.extend(tab.blocks.iter().cloned());
     }
 
-    let mut sections = Vec::new();
+    // Ярлыки «Книг и подкастов»: серверный лендинг main не всегда даёт вход
+    // в non_music, а раздел нужен всегда.
+    let mut sections = vec![Section {
+        title: "Книги и подкасты".into(),
+        tracks: Vec::new(),
+        cards: vec![
+            LCard { title: "Книги".into(), subtitle: "Аудиокниги".into(), target: "shelf:books".into(), ..Default::default() },
+            LCard { title: "Подкасты".into(), subtitle: "Шоу и выпуски".into(), target: "shelf:podcasts".into(), ..Default::default() },
+        ],
+    }];
     for def in &defs {
         if sections.len() >= BLOCKS_CAP {
             break;

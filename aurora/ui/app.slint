@@ -444,6 +444,115 @@ component HomePage inherits Rectangle {
     }
 }
 
+/// «Книги» и «Подкасты»: лента серверного лендинга non_music.
+component ShelfPage inherits Rectangle {
+    in property <string> title: "";
+    in property <[HomeRow]> rows;
+    in property <bool> loading: false;
+    in property <string> error: "";
+    callback back();
+    callback retry();
+    callback activate(int);
+    callback menu(int);
+
+    background: Theme.bg;
+
+    // Слой непрозрачный: пустые тапы не должны попадать на главную под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: shelf-back-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                shelf-back-ta := TouchArea {
+                    clicked => { root.back(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: root.title;
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            visible: root.loading || root.error != "" || root.rows.length == 0;
+            text: root.loading
+                ? "Загружаем…"
+                : root.error != ""
+                    ? root.error
+                    : "Здесь пока пусто";
+            color: root.error != "" ? #ff8a80 : Theme.sub;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        if root.error != "": Rectangle {
+            width: 140px;
+            height: 38px;
+            border-radius: 19px;
+            background: shelf-retry-ta.pressed ? Theme.pressed : Theme.card;
+            Text {
+                text: "Повторить";
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            shelf-retry-ta := TouchArea {
+                clicked => { root.retry(); }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, root.rows.length * 64px);
+            for row[i] in root.rows: HomeFeedRow {
+                width: parent.width;
+                y: i * 64px;
+                item: row;
+                activate => { root.activate(i); }
+                menu => { root.menu(i); }
+            }
+        }
+    }
+}
+
 /// Кнопка сегмента «Плейлисты» / «Мне нравится» / «Альбомы».
 component SegmentButton inherits Rectangle {
     in property <string> label;
@@ -3536,6 +3645,12 @@ export component App inherits Window {
     in-out property <[HomeRow]> home-rows;
     in-out property <bool> home-loading: false;
     in-out property <string> home-error: "";
+    // «Книги» и «Подкасты»: отдельный полноэкранный слой.
+    in-out property <bool> shelf-open: false;
+    in-out property <string> shelf-title: "";
+    in-out property <[HomeRow]> shelf-rows;
+    in-out property <bool> shelf-loading: false;
+    in-out property <string> shelf-error: "";
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
     // Настройки профиля. Индекс качества совпадает с `Config`:
@@ -3599,6 +3714,10 @@ export component App inherits Window {
     callback collection-download();
     callback home-activate(int);
     callback home-retry();
+    callback shelf-back();
+    callback shelf-retry();
+    callback shelf-activate(int);
+    callback shelf-menu(int);
     callback open-url(string);
     callback open-login();
     callback retry-login();
@@ -3713,6 +3832,7 @@ export component App inherits Window {
                         Now.timer-open = false;
                         Now.queue-open = false;
                         Now.about-open = false;
+                        root.shelf-open = false;
                         root.artist-open = false;
                         root.player-open = false;
                         root.logout();
@@ -3805,6 +3925,21 @@ export component App inherits Window {
             close => { root.close-wave-settings(); }
             tune(group, option) => { root.tune-wave(group, option); }
             reset => { root.wave-reset(); }
+        }
+
+        // «Книги» и «Подкасты»: полноэкранный слой поверх главной, но ниже
+        // страницы исполнителя и шторки действий.
+        if root.logged-in && root.shelf-open: ShelfPage {
+            width: parent.width;
+            height: parent.height;
+            title: root.shelf-title;
+            rows: root.shelf-rows;
+            loading: root.shelf-loading;
+            error: root.shelf-error;
+            back => { root.shelf-back(); }
+            retry => { root.shelf-retry(); }
+            activate(index) => { root.shelf-activate(index); }
+            menu(index) => { root.shelf-menu(index); }
         }
 
         // Страница исполнителя — самый верхний слой: перекрывает контент,
