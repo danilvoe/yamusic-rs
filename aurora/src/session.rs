@@ -194,6 +194,7 @@ fn apply(token: auth::Token, reactive: bool) {
     crate::lyrics::set_api(api.clone());
     crate::profile::set_api(api.clone());
     crate::wave_tune::set_api(api.clone());
+    crate::pins::set_api(api.clone());
     crate::about::set_api(api);
 
     // Страницы, успевшие показать 401, перезагружаются с новым ключом.
@@ -205,6 +206,7 @@ fn apply(token: auth::Token, reactive: bool) {
     crate::lyrics::retry_failed();
     crate::profile::retry_failed();
     crate::wave_tune::retry_failed();
+    crate::pins::retry_failed();
     log("вход: токен продлён");
 }
 

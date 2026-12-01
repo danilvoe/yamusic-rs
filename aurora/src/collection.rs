@@ -127,6 +127,7 @@ fn reset_ui(ui: &App) {
     ui.set_collection_error("".into());
     ui.set_collection_waiting(false);
     ui.set_collection_detail(false);
+    sync_pin_flag(ui);
     ui.set_collection_title("".into());
 }
 
@@ -260,6 +261,7 @@ pub fn segment(index: i32) {
 
     ui.set_collection_segment(index);
     ui.set_collection_detail(false);
+    sync_pin_flag(&ui);
     ui.set_collection_title("".into());
     ui.set_collection_error("".into());
     ui.set_collection_waiting(false);
@@ -341,6 +343,7 @@ pub fn open(index: i32) {
     });
 
     ui.set_collection_detail(true);
+    sync_pin_flag(&ui);
     ui.set_collection_title(card.title.clone().into());
     ui.set_collection_rows(ModelRc::default());
     ui.set_collection_loading(true);
@@ -373,6 +376,7 @@ pub fn open_album(id: &str, title: &str) {
     let Some(ui) = weak.and_then(|w| w.upgrade()) else { return };
 
     ui.set_collection_detail(true);
+    sync_pin_flag(&ui);
     ui.set_collection_title(title.into());
     ui.set_collection_rows(ModelRc::default());
     ui.set_collection_loading(true);
@@ -405,12 +409,37 @@ pub fn open_playlist(uid: &str, kind: &str, title: &str) {
     let Some(ui) = weak.and_then(|w| w.upgrade()) else { return };
 
     ui.set_collection_detail(true);
+    sync_pin_flag(&ui);
     ui.set_collection_title(title.into());
     ui.set_collection_rows(ModelRc::default());
     ui.set_collection_loading(true);
     ui.set_collection_error("".into());
     ui.set_collection_waiting(false);
     ensure_loaded();
+}
+
+/// Цель закрепа открытой детали: album:ID или playlist:UID:KIND.
+pub(crate) fn pin_target() -> Option<String> {
+    ST.with(|s| {
+        let st = s.borrow();
+        let detail = st.as_ref()?.detail.as_ref()?;
+        Some(match &detail.source {
+            DetailSource::Playlist { uid, kind } => format!("playlist:{uid}:{kind}"),
+            DetailSource::Album { id } => format!("album:{id}"),
+        })
+    })
+}
+
+/// Закрепить или открепить открытый плейлист или альбом.
+pub fn toggle_pin() {
+    let Some(target) = pin_target() else { return };
+    crate::pins::toggle(&target);
+}
+
+/// Показать в шапке, закреплена ли открытая деталь.
+fn sync_pin_flag(ui: &App) {
+    let pinned = pin_target().as_deref().is_some_and(crate::pins::is_pinned);
+    ui.set_collection_pinned(pinned);
 }
 
 /// Скачать открытый плейлист или альбом в «Музыку».
@@ -511,6 +540,7 @@ pub fn back() {
     let Some(ui) = weak.upgrade() else { return };
 
     ui.set_collection_detail(false);
+    sync_pin_flag(&ui);
     ui.set_collection_title("".into());
     ui.set_collection_error("".into());
     ui.set_collection_waiting(false);
@@ -870,6 +900,7 @@ fn show_cards(ui: &App, images: &Images, seq: u64, items: &[(String, Card)]) {
         .collect();
     let model = Rc::new(VecModel::from(rows));
     ui.set_collection_detail(false);
+    sync_pin_flag(ui);
     ui.set_collection_title("".into());
     ui.set_collection_loading(false);
     ui.set_collection_error("".into());
@@ -895,6 +926,7 @@ fn show_tracks(ui: &App, images: &Images, seq: u64, detail: bool, title: &str, t
         .collect();
     let model = Rc::new(VecModel::from(rows));
     ui.set_collection_detail(detail);
+    sync_pin_flag(ui);
     ui.set_collection_title(if detail { title.into() } else { "".into() });
     ui.set_collection_loading(false);
     ui.set_collection_error("".into());
@@ -921,6 +953,7 @@ fn show_artists(ui: &App, images: &Images, seq: u64, items: &[Artist]) {
         .collect();
     let model = Rc::new(VecModel::from(rows));
     ui.set_collection_detail(false);
+    sync_pin_flag(ui);
     ui.set_collection_title("".into());
     ui.set_collection_loading(false);
     ui.set_collection_error("".into());

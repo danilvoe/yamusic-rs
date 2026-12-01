@@ -116,6 +116,7 @@ fn reset_ui(ui: &App) {
     ui.set_artist_similar(ModelRc::default());
     ui.set_artist_view(0);
     ui.set_artist_liked(false);
+    ui.set_artist_pinned(false);
     ui.set_artist_list_loading(false);
     ui.set_artist_list_error("".into());
 }
@@ -375,6 +376,25 @@ pub fn toggle_like() {
     }
 }
 
+/// Цель закрепа открытой страницы: artist:ID.
+pub(crate) fn pin_target() -> Option<String> {
+    ST.with(|s| {
+        let st = s.borrow();
+        let st = st.as_ref()?;
+        if st.id.is_empty() {
+            None
+        } else {
+            Some(format!("artist:{}", st.id))
+        }
+    })
+}
+
+/// Закрепить или открепить открытого исполнителя.
+pub fn toggle_pin() {
+    let Some(target) = pin_target() else { return };
+    crate::pins::toggle(&target);
+}
+
 /// «Моя волна» по исполнителю.
 pub fn play_wave() {
     let snap = ST.with(|s| {
@@ -553,6 +573,7 @@ fn apply(seq: u64, id: String, res: crate::api::Res<ArtistFull>, liked: bool) {
     ui.set_artist_name(res.name.clone().into());
     ui.set_artist_listeners(listeners.into());
     ui.set_artist_liked(liked);
+    ui.set_artist_pinned(pin_target().as_deref().is_some_and(crate::pins::is_pinned));
     ui.set_artist_view(0);
     ui.set_artist_list_loading(false);
     ui.set_artist_list_error("".into());

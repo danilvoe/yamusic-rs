@@ -69,6 +69,21 @@ export struct PlaylistRow {
     has: bool,
 }
 
+/// Закреплённый альбом, плейлист, артист или волна.
+export struct PinRow {
+    title: string,
+    subtitle: string,
+    cover: image,
+    round: bool,
+    // Цель закрепа; нужна только для сторожа поздних обложек.
+    target: string,
+}
+
+/// «Закреплённое» на главной: серверный список закрепов аккаунта.
+export global Pins {
+    in-out property <[PinRow]> items;
+}
+
 /// Скачивание в офлайн-кэш: прогресс виден в профиле.
 export global Downloads {
     in-out property <bool> busy: false;
@@ -332,12 +347,105 @@ component HomeFeedRow inherits Rectangle {
     }
 }
 
+/// Карточка «Закреплённого»: обложка, название и подпись. В режиме правки
+/// сверху справа появляется «×» для открепления.
+component PinCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> cover;
+    in property <bool> round;
+    in property <bool> editing: false;
+    callback clicked();
+    callback remove();
+
+    width: 108px;
+    height: 128px;
+    background: transparent;
+
+    Rectangle {
+        x: (parent.width - 72px) / 2;
+        y: 0;
+        width: 72px;
+        height: 72px;
+        border-radius: root.round ? 36px : 10px;
+        background: Theme.cover;
+        clip: true;
+        Text {
+            text: "♪";
+            color: Theme.muted;
+            font-size: 26px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.cover;
+            image-fit: ImageFit.cover;
+        }
+    }
+    Text {
+        x: 0;
+        y: 78px;
+        width: parent.width;
+        height: 20px;
+        text: root.title;
+        color: Theme.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 0;
+        y: 98px;
+        width: parent.width;
+        height: 18px;
+        text: root.subtitle;
+        color: Theme.sub;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    card-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+    // Кнопка объявлена после карточки: она выше по z-порядку и получает тап.
+    if root.editing: Rectangle {
+        x: parent.width - 28px;
+        y: 0;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: #000000d0;
+        Text {
+            text: "×";
+            color: Theme.text;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        remove-ta := TouchArea {
+            clicked => { root.remove(); }
+        }
+    }
+}
+
 component HomePage inherits Rectangle {
     in property <[HomeRow]> rows;
     in property <bool> loading: false;
     in property <string> error: "";
+    in property <[PinRow]> pins;
+    // Режим правки: на карточках «Закреплённого» видна кнопка «×».
+    property <bool> pins-editing: false;
     callback play-wave();
     callback open-wave-settings();
+    callback open-pin(int);
+    callback unpin(int);
     callback activate(int);
     callback menu(int);
     callback retry();
@@ -398,6 +506,69 @@ component HomePage inherits Rectangle {
                 }
                 wave-tune-ta := TouchArea {
                     clicked => { root.open-wave-settings(); }
+                }
+            }
+        }
+        // «Закреплённое»: альбомы, плейлисты, артисты и волны из `/pins`.
+        // Полка показывается только при непустом списке; «Изменить» включает
+        // крестики для открепления.
+        if root.pins.length > 0: Rectangle {
+            height: 166px;
+            background: transparent;
+
+            VerticalLayout {
+                spacing: 6px;
+
+                Rectangle {
+                    height: 26px;
+                    background: transparent;
+                    Text {
+                        x: 0;
+                        width: parent.width - 84px;
+                        height: parent.height;
+                        text: "Закреплённое";
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: parent.width - 84px;
+                        width: 84px;
+                        height: parent.height;
+                        text: root.pins-editing ? "Готово" : "Изменить";
+                        color: Theme.sub;
+                        font-size: 12px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    pins-edit-ta := TouchArea {
+                        x: parent.width - 84px;
+                        width: 84px;
+                        height: parent.height;
+                        clicked => { root.pins-editing = !root.pins-editing; }
+                    }
+                }
+                Flickable {
+                    height: 128px;
+                    content-width: max(self.width, root.pins.length * 116px);
+                    content-height: self.height;
+                    for pin[i] in root.pins: PinCard {
+                        x: i * 116px;
+                        width: 108px;
+                        height: 128px;
+                        title: pin.title;
+                        subtitle: pin.subtitle;
+                        cover: pin.cover;
+                        round: pin.round;
+                        editing: root.pins-editing;
+                        clicked => {
+                            if !root.pins-editing {
+                                root.open-pin(i);
+                            }
+                        }
+                        remove => { root.unpin(i); }
+                    }
                 }
             }
         }
@@ -688,6 +859,8 @@ component CollectionPage inherits Rectangle {
     in property <bool> waiting: false;
     in property <bool> detail-open: false;
     in property <string> title: "";
+    // Открытая деталь закреплена в аккаунте.
+    in property <bool> pinned: false;
     callback select(int);
     callback open(int);
     callback play(int);
@@ -695,6 +868,7 @@ component CollectionPage inherits Rectangle {
     callback back();
     callback retry();
     callback download();
+    callback toggle-pin();
 
     VerticalLayout {
         padding-left: 18px;
@@ -728,7 +902,7 @@ component CollectionPage inherits Rectangle {
             }
             Text {
                 x: root.detail-open ? 100px : 0px;
-                width: root.detail-open ? max(0px, parent.width - 196px) : parent.width;
+                width: root.detail-open ? max(0px, parent.width - 108px) : parent.width;
                 height: parent.height;
                 text: root.detail-open ? (root.title == "" ? (root.segment == 2 ? "Альбом" : "Плейлист") : root.title) : "Коллекция";
                 color: Theme.text;
@@ -737,10 +911,33 @@ component CollectionPage inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if root.detail-open: Rectangle {
-                x: parent.width - 92px;
-                y: 2px;
-                width: 92px;
+        }
+
+        // Действия открытой детали: закреп и скачивание отдельной строкой,
+        // чтобы длинное название плейлиста не сжималось в шапке.
+        if root.detail-open: HorizontalLayout {
+            height: 38px;
+            spacing: 8px;
+
+            Rectangle {
+                width: 118px;
+                height: 38px;
+                border-radius: 19px;
+                background: collection-pin-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: root.pinned ? "Открепить" : "Закрепить";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                collection-pin-ta := TouchArea {
+                    clicked => { root.toggle-pin(); }
+                }
+            }
+            Rectangle {
+                width: 118px;
                 height: 38px;
                 border-radius: 19px;
                 background: collection-save-ta.pressed ? Theme.pressed : Theme.card;
@@ -1694,9 +1891,13 @@ component WaveSettingsPanel inherits Rectangle {
     in property <bool> loading: false;
     in property <string> error: "";
     in property <[WaveGroup]> groups;
+    // Текущая волна: её можно закрепить, если играет волна, а не список.
+    in property <bool> can-pin: false;
+    in property <bool> pinned: false;
     callback close();
     callback tune(int, int);
     callback reset();
+    callback pin();
 
     property <length> pad: 16px;
     property <length> cell: (self.width - 2 * self.pad - 8px) / 2;
@@ -1810,6 +2011,23 @@ component WaveSettingsPanel inherits Rectangle {
                         clicked => { root.tune(g, o); }
                     }
                 }
+            }
+        }
+
+        if !root.loading && root.error == "" && root.can-pin: Rectangle {
+            height: 44px;
+            border-radius: 22px;
+            background: wave-pin-ta.pressed ? Theme.pressed : Theme.card;
+            Text {
+                text: root.pinned ? "Открепить волну" : "Закрепить волну";
+                color: root.pinned ? Theme.accent : Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            wave-pin-ta := TouchArea {
+                clicked => { root.pin(); }
             }
         }
 
@@ -3019,6 +3237,8 @@ component ArtistPage inherits Rectangle {
     in property <bool> liked: false;
     in property <bool> list-loading: false;
     in property <string> list-error: "";
+    // Исполнитель закреплён в аккаунте.
+    in property <bool> pinned: false;
     callback back();
     callback view-back();
     callback play-all();
@@ -3031,6 +3251,7 @@ component ArtistPage inherits Rectangle {
     callback retry-list();
     callback like();
     callback wave();
+    callback pin();
     callback menu(int);
 
     background: Theme.bg;
@@ -3081,7 +3302,7 @@ component ArtistPage inherits Rectangle {
             }
             Text {
                 x: 104px;
-                width: parent.width - 104px;
+                width: parent.width - 104px - (root.view == 0 ? 124px : 0px);
                 height: parent.height;
                 text: root.view == 1 ? "Все треки" : root.view == 2 ? "Все альбомы" : "Исполнитель";
                 color: Theme.text;
@@ -3089,6 +3310,25 @@ component ArtistPage inherits Rectangle {
                 font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if root.view == 0: Rectangle {
+                x: parent.width - 116px;
+                y: 2px;
+                width: 116px;
+                height: 40px;
+                border-radius: 20px;
+                background: artist-pin-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: root.pinned ? "Открепить" : "Закрепить";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                artist-pin-ta := TouchArea {
+                    clicked => { root.pin(); }
+                }
             }
         }
 
@@ -3642,6 +3882,8 @@ export component App inherits Window {
     in-out property <bool> collection-waiting: false;
     in-out property <bool> collection-detail: false;
     in-out property <string> collection-title: "";
+    // Открытая деталь коллекции закреплена в аккаунте.
+    in-out property <bool> collection-pinned: false;
     in-out property <[HomeRow]> home-rows;
     in-out property <bool> home-loading: false;
     in-out property <string> home-error: "";
@@ -3670,6 +3912,9 @@ export component App inherits Window {
     in-out property <bool> wave-loading: false;
     in-out property <string> wave-error: "";
     in-out property <[WaveGroup]> wave-groups;
+    // Кнопка «Закрепить волну» в настройках: доступна, когда играет волна.
+    in-out property <bool> wave-can-pin: false;
+    in-out property <bool> wave-pinned: false;
     // Шторка действий с треком.
     in-out property <bool> track-menu-open: false;
     in-out property <string> track-menu-title: "";
@@ -3698,6 +3943,8 @@ export component App inherits Window {
     in-out property <bool> artist-liked: false;
     in-out property <bool> artist-list-loading: false;
     in-out property <string> artist-list-error: "";
+    // Открытый исполнитель закреплён в аккаунте.
+    in-out property <bool> artist-pinned: false;
 
     title: "Яндекс Музыка RS";
     background: Theme.bg;
@@ -3712,6 +3959,7 @@ export component App inherits Window {
     callback collection-back();
     callback collection-retry();
     callback collection-download();
+    callback collection-toggle-pin();
     callback home-activate(int);
     callback home-retry();
     callback shelf-back();
@@ -3736,6 +3984,7 @@ export component App inherits Window {
     callback close-wave-settings();
     callback tune-wave(int, int);
     callback wave-reset();
+    callback wave-pin();
     callback search-menu(int);
     callback collection-menu(int);
     callback artist-menu(int);
@@ -3756,6 +4005,10 @@ export component App inherits Window {
     callback artist-list-retry();
     callback artist-like();
     callback artist-wave();
+    callback artist-pin();
+    // «Закреплённое» на главной: открыть и открепить по индексу.
+    callback open-pin(int);
+    callback unpin-pin(int);
 
     Rectangle {
         width: parent.width;
@@ -3782,8 +4035,11 @@ export component App inherits Window {
                     rows: root.home-rows;
                     loading: root.home-loading;
                     error: root.home-error;
+                    pins: Pins.items;
                     play-wave => { root.play-wave(); }
                     open-wave-settings => { root.open-wave-settings(); }
+                    open-pin(index) => { root.open-pin(index); }
+                    unpin(index) => { root.unpin-pin(index); }
                     activate(index) => { root.home-activate(index); }
                     menu(index) => { root.home-menu(index); }
                     retry => { root.home-retry(); }
@@ -3796,6 +4052,7 @@ export component App inherits Window {
                     waiting: root.collection-waiting;
                     detail-open: root.collection-detail;
                     title: root.collection-title;
+                    pinned: root.collection-pinned;
                     select(index) => { root.collection-select(index); }
                     open(index) => { root.collection-open(index); }
                     play(index) => { root.collection-play(index); }
@@ -3803,6 +4060,7 @@ export component App inherits Window {
                     back => { root.collection-back(); }
                     retry => { root.collection-retry(); }
                     download => { root.collection-download(); }
+                    toggle-pin => { root.collection-toggle-pin(); }
                 }
                 if root.logged-in && root.tab == 2: SearchPage {
                     query <=> root.search-query;
@@ -3922,9 +4180,12 @@ export component App inherits Window {
             loading: root.wave-loading;
             error: root.wave-error;
             groups: root.wave-groups;
+            can-pin: root.wave-can-pin;
+            pinned: root.wave-pinned;
             close => { root.close-wave-settings(); }
             tune(group, option) => { root.tune-wave(group, option); }
             reset => { root.wave-reset(); }
+            pin => { root.wave-pin(); }
         }
 
         // «Книги» и «Подкасты»: полноэкранный слой поверх главной, но ниже
@@ -3957,6 +4218,7 @@ export component App inherits Window {
             similar: root.artist-similar;
             view: root.artist-view;
             liked: root.artist-liked;
+            pinned: root.artist-pinned;
             list-loading: root.artist-list-loading;
             list-error: root.artist-list-error;
             back => { root.artist-back(); }
@@ -3971,6 +4233,7 @@ export component App inherits Window {
             retry-list => { root.artist-list-retry(); }
             like => { root.artist-like(); }
             wave => { root.artist-wave(); }
+            pin => { root.artist-pin(); }
             menu(index) => { root.artist-menu(index); }
         }
 

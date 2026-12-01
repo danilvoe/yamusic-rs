@@ -81,6 +81,7 @@ mod mood;
 mod nonmusic;
 mod offline;
 mod output;
+mod pins;
 mod profile;
 mod search;
 mod session;
@@ -272,6 +273,10 @@ fn sync_now(ui: &App, player: &Player) {
         }
         .into(),
     );
+    // «Закрепить волну» в настройках: цель — station:SEED текущей волны.
+    let wave_target = pins::wave_target(&s.source);
+    ui.set_wave_can_pin(wave_target.is_some());
+    ui.set_wave_pinned(wave_target.as_deref().is_some_and(pins::is_pinned));
     let status = match &s.status {
         Status::LoggedOut => "",
         Status::Connecting => "Подключаемся…",
@@ -423,6 +428,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     lyrics::clear();
     wave_tune::clear();
     track_menu::clear();
+    pins::clear();
     // Таймер сна пережил бы выход и выключил чужую сессию.
     *sleep_timer.borrow_mut() = sleep::SleepTimer::default();
     sleep::remove();
@@ -519,6 +525,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                                 lyrics::start(&ui, api.clone());
                                 search::start(&ui, api.clone(), images.clone());
                                 nonmusic::start(&ui, api.clone(), images.clone(), home_player.clone());
+                                pins::start(&ui, api.clone(), images.clone(), home_player.clone());
                                 home::start(&ui, api.clone(), images.clone(), home_player);
                                 artist::start(&ui, api.clone(), images.clone(), collection_player.clone());
                                 profile::start(&ui, api.clone(), images.clone(), collection_player.clone());
@@ -620,6 +627,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         lyrics::start(&ui, api.clone());
         search::start(&ui, api.clone(), images.clone());
         nonmusic::start(&ui, api.clone(), images.clone(), player.clone());
+        pins::start(&ui, api.clone(), images.clone(), player.clone());
         home::start(&ui, api.clone(), images.clone(), player.clone());
         artist::start(&ui, api.clone(), images.clone(), player.clone());
         profile::start(&ui, api.clone(), images.clone(), player.clone());
@@ -845,6 +853,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if ui.get_tab() == 3 {
                 profile::ensure_loaded();
             }
+            // Закрепы нужны только на главной, но грузятся один раз за вход.
+            if ui.get_tab() == 0 {
+                pins::ensure_loaded();
+            }
             if ui.get_shelf_open() {
                 nonmusic::ensure_loaded();
             }
@@ -920,6 +932,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_collection_back(collection::back);
     ui.on_collection_retry(collection::retry);
     ui.on_collection_download(collection::download_detail);
+    ui.on_collection_toggle_pin(collection::toggle_pin);
     ui.on_artist_back(artist::back);
     ui.on_artist_view_back(artist::view_back);
     ui.on_artist_play_all(artist::play_all);
@@ -932,10 +945,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_artist_list_retry(artist::retry_list);
     ui.on_artist_like(artist::toggle_like);
     ui.on_artist_wave(artist::play_wave);
+    ui.on_artist_pin(artist::toggle_pin);
+    ui.on_open_pin(pins::open);
+    ui.on_unpin_pin(pins::unpin);
     ui.on_open_wave_settings(wave_tune::open);
     ui.on_close_wave_settings(wave_tune::close);
     ui.on_tune_wave(wave_tune::tune);
     ui.on_wave_reset(wave_tune::reset);
+    ui.on_wave_pin(pins::toggle_wave);
     ui.on_search_menu(search::menu);
     ui.on_collection_menu(collection::menu);
     ui.on_artist_menu(artist::menu);
