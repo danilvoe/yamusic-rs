@@ -83,6 +83,7 @@ mod netretry;
 mod nonmusic;
 mod offline;
 mod output;
+mod perf;
 mod pins;
 mod profile;
 mod search;
@@ -461,6 +462,9 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     // Сначала останавливаем загрузку, иначе она допишет файл после очистки.
     download::cancel();
     offline::clear();
+    // Обложки прошлого аккаунта не должны остаться ни в памяти, ни в кэше.
+    IMAGES.with(|images| images.clear());
+    BLOBS.with(|blobs| blobs.borrow_mut().clear());
     ui.global::<Now>().set_wave_starting(false);
     reset_wave_start();
     netretry::clear();
@@ -611,6 +615,10 @@ fn start_login(ui: &App, player: Player, notice: &str) {
 
 /// Запустить приложение. Возвращает ошибку платформы, если окно не создалось.
 pub fn run() -> Result<(), slint::PlatformError> {
+    // Подробный режим включается файлом `perf` рядом с log.txt: счётчик кадров
+    // Slint читает переменную окружения при первом кадре.
+    perf::init();
+    perf::start();
     sys::init();
     sys::apply_scale_override();
     log("aurora: run()");
@@ -618,6 +626,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let ui = App::new()?;
     // Кэш обложек (и его потоки) создаём сразу на UI-потоке, а не из таймера.
     IMAGES.with(|_| ());
+    perf::mark("UI создан");
     // Аврора связывает окно с .desktop по Wayland app_id. Slint сам его не
     // выставляет, и без этого окно считается чужим: приложение запускается,
     // но остаётся обложкой на домашнем экране и не открывается на весь экран.
@@ -650,6 +659,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
     log("aurora: media запущен");
+    perf::mark("плеер и медиа");
     // Шторка действий с треком нужна везде, где есть строки треков.
     track_menu::start(&ui, player.clone(), IMAGES.with(|i| i.clone()));
     // Таймер сна: остаток считается в общем тике 300 мс.
@@ -703,10 +713,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         session::ready();
         // Токен мог истечь, пока приложение было закрыто: продлеваем заранее.
         session::refresh_if_needed();
+        perf::mark("аккаунт");
     } else {
         // Токена нет: остатки офлайн-кэша не должны пережить выход.
         offline::clear();
         start_login(&ui, player.clone(), "");
+        perf::mark("экран входа");
     }
 
     {
@@ -901,6 +913,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
             sync_now(&ui, &player);
             sleep::tick(&ui, &player, &sleep_timer);
             session::tick(&player);
+            // Замеры старта, кадров и памяти: пишет только UI-поток.
+            perf::tick(&ui);
             // Раз в час проверяем срок токена: приложение может работать сутками.
             if ticks > 0 && ticks % 12_000 == 0 {
                 session::refresh_if_needed();

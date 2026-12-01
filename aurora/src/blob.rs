@@ -13,9 +13,23 @@ const DENSITY: f32 = 2.0;
 #[derive(Default)]
 pub struct Blobs(HashMap<[u8; 3], Image>);
 
+/// Больше этого числа оттенков не держим: подложка нужна только для текущей
+/// карточки, а каждая картинка — около 340 КБ.
+const LIMIT: usize = 8;
+
 impl Blobs {
     pub fn get(&mut self, color: [u8; 3]) -> Image {
+        if !self.0.contains_key(&color) && self.0.len() >= LIMIT {
+            // Оттенки идут по кругу палитры: дешевле начать заново, чем
+            // городить LRU ради нескольких сотен килобайт.
+            self.0.clear();
+        }
         self.0.entry(color).or_insert_with(|| render(color)).clone()
+    }
+
+    /// Забыть готовые подложки (выход из аккаунта, смена палитры).
+    pub fn clear(&mut self) {
+        self.0.clear();
     }
 }
 
