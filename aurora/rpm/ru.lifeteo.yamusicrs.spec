@@ -6,13 +6,19 @@
 Name:       ru.lifeteo.yamusicrs
 Summary:    Неофициальный клиент Яндекс Музыки для ОС Аврора
 Version:    1.1.9
-Release:    79
+Release:    82
 License:    GPL-3.0-only
 URL:        https://github.com/danilvoe/yamusic-rs
 Group:      Applications/Multimedia
 # libpulse-simple загружается через dlopen, поэтому rpmbuild не увидит
-# зависимость сам: объявляем её явно.
+# зависимость сам: объявляем её явно. На 64-битных архитектурах rpm пишет
+# суффикс (64bit), на armv7hl его нет.
+%ifarch aarch64 x86_64
 Requires:   libpulse-simple.so.0()(64bit)
+%endif
+%ifarch armv7hl
+Requires:   libpulse-simple.so.0
+%endif
 
 %description
 Неофициальный клиент Яндекс Музыки на Rust и Slint для ОС Аврора.
@@ -39,7 +45,11 @@ for size in 86x86 108x108 128x128 172x172; do
     install -m 0644 %{aurora_root}/rpm/icons/$size/%{name}.png %{buildroot}%{_datadir}/icons/hicolor/$size/apps/%{name}.png
 done
 
-install -m 0644 %{aurora_root}/rpm/manifest.json %{buildroot}/manifest.json
+# Корневой /manifest.json не кладём: на 5.2 он допустим, но валидатор 5.1
+# считает этот путь недопустимым и APM отклоняет пакет с BadPackage.
+# Отсутствие манифеста документацией разрешено. Файл rpm/manifest.json
+# оставлен для тех случаев, когда понадобится отдельная сборка с манифестом.
+# install -m 0644 %{aurora_root}/rpm/manifest.json %{buildroot}/manifest.json
 
 %files
 %defattr(-,root,root,-)
@@ -47,4 +57,5 @@ install -m 0644 %{aurora_root}/rpm/manifest.json %{buildroot}/manifest.json
 %defattr(644,root,root,-)
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
-/manifest.json
+# /manifest.json не упаковывается: на 5.1 валидатор его не допускает,
+# а отсутствие манифеста разрешено на всех версиях.

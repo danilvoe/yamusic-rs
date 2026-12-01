@@ -1,6 +1,9 @@
-# armv7hl (на будущее; сначала поддерживаем aarch64 и x86_64-эмулятор)
+# armv7hl — 32-битные устройства Авроры.
+# Линкер — кросс-GCC 12 из Dockerfile.armv7hl: libstdc++ 6.0.30 совпадает
+# с sysroot. NEON намеренно не включаем: Skia m153 умеет скалярный путь,
+# а базовый armhf не даёт упасть на устройстве без NEON.
 [target.armv7-unknown-linux-gnueabihf]
-linker = "arm-linux-gnueabihf-gcc"
+linker = "arm-linux-gnueabihf-gcc-12"
 rustflags = [
     "-C", "link-arg=-Wl,--build-id=sha1",
     "-C", "link-arg=-Wl,--as-needed",

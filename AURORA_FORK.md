@@ -64,7 +64,9 @@
 | `clipboard.rs` | `aurora/src` | `wl_data_device` вместо arboard | `платформенное` |
 | `ui/` | `aurora/ui` | мобильный UI на Slint | `аналога нет` |
 | Патчи winit | `aurora/vendor/winit` | портрет и transform | `аналога нет (форк)` |
-| RPM-упаковка | `aurora/rpm` | APM, подпись, манифест | `платформенное` |
+| RPM-упаковка | `aurora/rpm` | APM, подпись | `платформенное` |
+| Корневой `/manifest.json` не упаковывается | `aurora/rpm/*.spec` | валидатор 5.1 не разрешает этот путь, APM отклоняет пакет | `платформенное` |
+| Сборка armv7hl | `aurora/Dockerfile.armv7hl`, `Cross.toml`, `.cargo/config.toml` | 32-битные устройства Авроры | `платформенное` |
 
 Если статус меняется на `появилось — перейти`, действует правило 16 из
 `AGENTS.md`: сначала сравнение, затем переход на ванильный код и удаление
@@ -145,6 +147,40 @@
   с glibc 2.39 нельзя переиспользовать в контейнере со старой glibc;
 - `renderer-software` остался фичей `software` для CI и быстрых проверок на
   хосте; на устройстве по умолчанию `skia`.
+
+### Сборка под armv7hl
+
+32-битные устройства Авроры (ядро aarch64, userspace armv7hl) собираются тем же
+`cross`:
+
+- `aurora/Dockerfile.armv7hl` — Ubuntu 22.04 с multiarch `armhf`, кросс-GCC 12
+  (`libstdc++ 6.0.30`, как в sysroot и на устройстве), clang/ninja и заголовки
+  freetype/fontconfig/dbus/gbm/xkbcommon. Симлинк
+  `/usr/armv7-linux-gnueabihf` → `/usr/arm-linux-gnueabihf` закрывает
+  несовпадение триплета, из которого `skia-bindings` строит `-I`-пути;
+- `Cross.toml` — блок `armv7-unknown-linux-gnueabihf` с тем же пробросом
+  sysroot и корня репозитория, что у aarch64;
+- `.cargo/config.toml` — линкер `arm-linux-gnueabihf-gcc-12`; NEON намеренно не
+  включается (базовый armhf), Skia m153 умеет скалярный путь;
+- sysroot — `AuroraOS-*-base-armv7hl.default` из Platform SDK;
+- в spec `Requires: libpulse-simple.so.0` задаётся через `%ifarch`: на 32 битах
+  у зависимости нет суффикса `(64bit)`.
+
+Проверено: RPM 1.1.9-82 ставится на Aurora 5.1.6.110 (armv7hl) и запускается.
+
+### Упаковка и корневой манифест
+
+`/manifest.json` в корне пакета понимает валидатор Aurora 5.2, но не 5.1: в
+конфигурации 5.1 разрешены только `/usr/bin/*` и штатные каталоги
+desktop/icons, и APM отвечает `BadPackage: Failed to install package`.
+Отсутствие манифеста документацией допускается, поэтому spec его не
+устанавливает — один RPM ставится и на 5.1, и на 5.2. Цена: APM не проверяет
+`minOSVersion`.
+
+Подпись `rpmsign-external` — внешняя PKCS#7 в конце файла. Поэтому `rpm
+--checksig` на хосте и на устройстве показывает `MD5 digest: BAD` и BAD для
+payload-digest; это нормально для данного формата, авторитетны
+`rpmsign-external` и `rpm-validator`.
 
 ### Звонок и audioresource
 

@@ -1,0 +1,64 @@
+# Кросс-образ armv7hl (Aurora) со Skia.
+#
+# Основа — Ubuntu 22.04 и GCC 12, как у aarch64: libstdc++ 6.0.30 совпадает
+# с sysroot Авроры и устройством. Более новый GCC даёт GLIBCXX новее
+# системного, более старый не тянет объекты Skia.
+#
+# amd64-пакеты (компилятор хоста, clang, ninja) — из обычных зеркал,
+# armhf — из ports. Без [arch=...] apt ищет armhf в amd64-репозитории.
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=UTC
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+RUN sed -i 's/^deb /deb [arch=amd64] /' /etc/apt/sources.list && \
+    printf '%s\n' \
+        'deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports jammy main universe' \
+        'deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports jammy-updates main universe' \
+        'deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports jammy-security main universe' \
+        > /etc/apt/sources.list.d/armhf.list && \
+    dpkg --add-architecture armhf && \
+    apt-get update && \
+    apt-get install --assume-yes --no-install-recommends \
+        build-essential \
+        gcc-12 \
+        g++-12 \
+        gcc-12-arm-linux-gnueabihf \
+        g++-12-arm-linux-gnueabihf \
+        clang \
+        libclang-dev \
+        ninja-build \
+        python3 \
+        python3-pip \
+        pkg-config \
+        git \
+        curl \
+        ca-certificates \
+        libfontconfig1-dev:armhf \
+        libfreetype-dev:armhf \
+        libdbus-1-dev:armhf \
+        libgbm-dev:armhf \
+        libxkbcommon-dev:armhf && \
+    git config --global safe.directory '*' && \
+    update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 200 && \
+    update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 200 && \
+    # skia-bindings строит -I пути из cargo-триплета (armv7-linux-gnueabihf),
+    # а Debian раскладывает заголовки как arm-linux-gnueabihf. Симлинк
+    # покрывает оба варианта и не требует правок в общем коде.
+    ln -s /usr/arm-linux-gnueabihf /usr/armv7-linux-gnueabihf && \
+    rm -rf /var/lib/apt/lists/*
+
+# build.sh передаёт общий PKG_CONFIG_PATH с путями к sysroot Авроры.
+ENV PKG_CONFIG_ALLOW_CROSS=1
+
+# В образе только кросс-GCC 12, чтобы clang не находил заголовки libstdc++
+# другой версии.
+ENV CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc-12
+ENV CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++-12
+ENV CC_armv7-unknown-linux-gnueabihf=arm-linux-gnueabihf-gcc-12
+ENV CXX_armv7-unknown-linux-gnueabihf=arm-linux-gnueabihf-g++-12
+
+# Заголовки armhf-пакетов лежат в /usr/include, bindgen при --target их сам
+# не ищет.
+ENV BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_gnueabihf=-I/usr/include
