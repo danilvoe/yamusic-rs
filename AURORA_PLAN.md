@@ -144,13 +144,8 @@
 
 ### Технический долг
 
-- [ ] **Синк с `upstream/main`.** База форка — 1.1.9 (`bb98fa9`), апстрим —
-  1.1.11 (`37a8026`), отставание 60 коммитов, в общем `src/` +5269/−423.
-  Сначала забрать пакетами: `26b27b8` (повтор входа), `1b4422b` (FLAC при
-  высоком качестве), `bcc640f` (докачка), `455c83c` (паника в журнал),
-  `02d5911` («Моя полка»). Полный merge — отдельная задача: Slint 1.19, новые
-  модули `decode`/`vibe`/`i18n`, конфликты в `output.rs`/`player.rs`,
-  проверка форка `winit`/`glutin`.
+- [ ] **Полный merge `upstream/main` 1.1.11.** Пошаговый план — ниже, в
+  разделе «Merge upstream 1.1.11».
 - [ ] **Заменить дубли после merge:** «Моя полка» (`aurora/src/nonmusic.rs`) и
   автоповтор входа (`aurora/src/netretry.rs`) — на ванильные функции
   (`AGENTS.md` 6.1).
@@ -160,6 +155,86 @@
   5 секунд без ограничения попыток.
 - [ ] **Headless-эмулятор:** `sfdk emulator start --headless` падает на
   `egl: not available`.
+
+### Merge upstream 1.1.11 — рабочий план
+
+Статус: план зафиксирован 2026-12-01, merge не начат. Ветка `aurora` и
+опубликованный `r82` остаются рабочими до успешного завершения.
+
+**Что переносим.** `upstream/main` = `37a8026` (1.1.11): 60 коммитов,
+в общем `src/` +5269/−423, корневой `Cargo.lock` +209/−83.
+
+**Что известно заранее.**
+
+- Конфликты: `src/output.rs` (+71) и `src/player.rs` (+203) — в них наши
+  патчи. `src/stream.rs` и `src/mpris.rs` апстрим не менял, они пройдут чисто.
+- Из новых модулей порту нужен только `decode.rs`: `player.rs` импортирует
+  `crate::decode::Decoded`. `vibe`, `i18n`, `thumbbar`, `yandex_id` —
+  десктоп/Windows, в `aurora/` не подключаются.
+- Версии: Slint 1.18.1 → 1.19.1 (`unstable-fontique-011` →
+  `unstable-fontique-012`), skia-safe 0.153.3 → 0.157.0, winit в апстриме
+  0.30.13 (у нас форк 0.30.12), `slint-build` 1.18 → 1.19.
+- Корневой `Cargo.toml`: `rust-version` 1.95, прямой `symphonia 0.5`
+  (mp3/aac/isomp4/flac), `rodio` без фич, `socks` в reqwest, Windows-фичи.
+  Локальный rustc 1.100.1 подходит.
+- Наши четыре патча общего кода: `Buf::local`, `set_local_track` +
+  `open_default`, MPRIS DesktopEntry.
+
+**Порядок.**
+
+1. Подготовка: worktree `merge-upstream-1.1.11` от `aurora`; базовый прогон
+   `check`/`clippy`/`test`; зафиксировать `r84` как точку отката.
+2. `git merge upstream/main` — merge-коммит, без rebase.
+3. Конфликты:
+   - `player.rs`: взять upstream, вернуть `open_output()` через
+     `crate::output::open_default()`, `LocalTrack`/`set_local_track`/
+     `local_track`; `NO_OUTPUT` оставить в `player.rs`, как в апстриме.
+   - `output.rs`: upstream `Tap`/`fill` + наша `open_default()`; `NO_OUTPUT`
+     здесь не дублировать.
+   - `stream.rs`/`mpris.rs`: патчи остаются без изменений.
+   - корневые `Cargo.toml`/`Cargo.lock`: принять upstream, авроровских правок
+     там нет.
+4. Модуль `decode`: `#[path = "../../src/decode.rs"] mod decode;` в
+   `aurora/src/lib.rs`; в `aurora/Cargo.toml` добавить `symphonia 0.5`
+   (mp3/aac/isomp4/flac). `rodio` — как в апстриме; для `tone.rs` либо
+   оставить фичи декодера, либо перевести тест на `Decoded`.
+5. Slint 1.19:
+   - `aurora/Cargo.toml`: `slint = "1.19"`, `unstable-fontique-012`,
+     `slint-build = "1.19"`;
+   - `vendor/skia-safe`: обновить до 0.157.0, сохранив выключенный PDF и
+     `embed-freetype`; проверить сборку Skia m157;
+   - `vendor/winit`: проверить форк 0.30.12 с Slint 1.19; при несовместимости
+     поднять до 0.30.13 и перенести патчи портрета/transform;
+   - проверить `lmaxyz/glutin` с новым Slint/Skia.
+6. Адаптация `aurora/`: компиляция выявит изменения `Shared`/`Cmd`/`Api`/
+   `images.rs`; обновить `sync_now`, экраны и обложки. Код из `src/` не
+   копировать.
+7. Дубли по `AGENTS.md` 6.1: «Моя полка» → ванильные `landing`/`api`,
+   автоповтор входа → ванильный `player`; свои слои удалить или сократить до
+   адаптера.
+8. Проверки: `aurora` check/clippy/test; корневой `cargo check --all-targets`;
+   cross aarch64 и armv7hl (Skia пересобрать); RPM, подпись, валидатор;
+   регресс на TrustPhone: вход, волна, поиск, коллекция, плеер, звук, MPRIS,
+   звонок, офлайн, фон, выход.
+9. Выпуск: Release 85, тег, обновить `AURORA_FORK.md` (реестр: дубли
+   `заменено`) и журнал в `AURORA_HISTORY.md`.
+
+**Критерии готовности.**
+
+- merge-коммит собирается, проверки зелёные;
+- четыре патча на месте, `decode` подключён;
+- дубли заменены ванильными;
+- устройство прошло регресс, артефакт подписан и проверен;
+- реестр и журнал обновлены.
+
+**Точки отказа и откат.**
+
+- Slint 1.19 + форк winit — главный риск: при поломке окна поднять winit до
+  0.30.13 и перенести два патча.
+- skia-safe 0.157: сборка PDF/clang и `embed-freetype`; при провале — отдельный
+  Docker-образ или патч, как для m153.
+- Новые поля `Shared`: UI может потребовать правок; идти по компилятору.
+- Откат: удалить worktree; ветка `aurora` и `r84` не меняются.
 
 ### DoD остатка
 
