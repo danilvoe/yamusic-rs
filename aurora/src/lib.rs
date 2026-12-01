@@ -298,7 +298,10 @@ fn sync_now(ui: &App, player: &Player) {
             }
             track_changed || timed_out
         });
-        if started || s.loading || matches!(s.status, Status::Failed(_)) {
+        // `s.error` — видимая ошибка (в том числе «Не удалось получить треки
+        // волны»): индикатор снимается сразу, не дожидаясь 20-секундного
+        // таймаута. `Status::Failed` покрывает отказ входа, когда ошибки нет.
+        if started || s.loading || s.error.is_some() || matches!(s.status, Status::Failed(_)) {
             now.set_wave_starting(false);
             WAVE_START.with(|slot| *slot.borrow_mut() = None);
         }
