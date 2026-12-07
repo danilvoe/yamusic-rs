@@ -1,11 +1,16 @@
 //! Звуковой выход: поток cpal с микшером rodio, который замечает поломку потока.
 
+#[cfg(feature = "cpal")]
 use crate::config::log;
+#[cfg(feature = "cpal")]
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(feature = "cpal")]
 use rodio::cpal::{self, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
+#[cfg(feature = "cpal")]
 use rodio::dynamic_mixer::{self, DynamicMixer, DynamicMixerController};
 use rodio::{Sink, StreamError};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+#[cfg(feature = "cpal")]
 use std::sync::Arc;
 
 /// Сколько последних сэмплов помнит [`Tap`]: окно анализатора пятна «Моей волны»
@@ -50,6 +55,7 @@ impl Tap {
 
 /// Заполнить буфер звуковой карты из микшера. Пока отвод слушают, последние `TAP_LEN` кадров
 /// буфера (среднее по каналам, как сводит в моно анализатор) уходят в [`TAP`].
+#[cfg(feature = "cpal")]
 fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMixer<f32>, channels: usize) {
     if !TAP.on.load(Ordering::Relaxed) {
         data.iter_mut().for_each(|d| *d = T::from_sample(mixer.next().unwrap_or(0.0)));
@@ -88,6 +94,7 @@ pub struct Output {
 }
 
 /// Выход cpal с микшером rodio, который замечает поломку потока.
+#[cfg(feature = "cpal")]
 struct CpalTransport {
     _stream: cpal::Stream,
     mixer: Arc<DynamicMixerController<f32>>,
@@ -95,6 +102,7 @@ struct CpalTransport {
     broken: Arc<AtomicBool>,
 }
 
+#[cfg(feature = "cpal")]
 impl Transport for CpalTransport {
     fn sample_rate(&self) -> u32 {
         self.sample_rate
@@ -124,8 +132,15 @@ pub fn open_default() -> Result<Output, StreamError> {
     if let Some(open) = OPENER.get() {
         return open();
     }
-    let dev = cpal::default_host().default_output_device().ok_or(StreamError::NoDevice)?;
-    Output::open(&dev)
+    #[cfg(feature = "cpal")]
+    {
+        let dev = cpal::default_host().default_output_device().ok_or(StreamError::NoDevice)?;
+        return Output::open(&dev);
+    }
+    #[cfg(not(feature = "cpal"))]
+    {
+        Err(StreamError::NoDevice)
+    }
 }
 
 impl Output {
@@ -135,6 +150,7 @@ impl Output {
     }
 
     /// Поток с настройками устройства по умолчанию, а если не открылся, с любыми поддерживаемыми.
+    #[cfg(feature = "cpal")]
     pub fn open(dev: &cpal::Device) -> Result<Output, StreamError> {
         let default = dev.default_output_config().map_err(StreamError::DefaultStreamConfigError)
             .and_then(|config| Output::open_with(dev, config));
@@ -147,6 +163,7 @@ impl Output {
         })
     }
 
+    #[cfg(feature = "cpal")]
     pub fn open_with(dev: &cpal::Device, config: SupportedStreamConfig) -> Result<Output, StreamError> {
         let cfg = config.config();
         let sample_rate = cfg.sample_rate.0;
@@ -186,6 +203,7 @@ impl Output {
     }
 }
 
+#[cfg(feature = "cpal")]
 fn build<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     cfg: &StreamConfig,
@@ -208,6 +226,7 @@ fn build<T: SizedSample + FromSample<f32>>(
 }
 
 /// Максимум, распространённые частоты и минимум, без повторов на границах.
+#[cfg(feature = "cpal")]
 fn fallback_formats(config: cpal::SupportedStreamConfigRange) -> impl Iterator<Item = SupportedStreamConfig> {
     let min = config.min_sample_rate();
     let max = config.max_sample_rate();
@@ -221,7 +240,7 @@ fn fallback_formats(config: cpal::SupportedStreamConfigRange) -> impl Iterator<I
     ].into_iter().flatten().map(move |rate| config.with_sample_rate(rate))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cpal"))]
 #[test]
 fn output_rate_fallback_keeps_cd_rate_and_lower_bound() {
     let rates = |min, max| {

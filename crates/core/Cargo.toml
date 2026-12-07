@@ -7,7 +7,11 @@ license = "GPL-3.0-only"
 publish = false
 
 [features]
+default = ["cpal"]
 socks = ["reqwest/socks"]
+# Выход по умолчанию через cpal/ALSA. Платформа со своим транспортом
+# (Аврора: libpulse-simple) выключает фичу, чтобы в бинарник не тянулся ALSA.
+cpal = []
 
 [dependencies]
 rodio = { version = "0.20", default-features = false }
