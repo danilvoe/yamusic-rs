@@ -52,13 +52,11 @@ fn open_surround() -> Option<Output> {
 
 /// Только выход по умолчанию: `try_default` при неудаче молча берёт любое другое устройство (#53).
 fn open_output() -> Result<Output, rodio::StreamError> {
-    use rodio::cpal::traits::HostTrait;
     #[cfg(windows)]
     if let Some(out) = open_surround() {
         return Ok(out);
     }
-    let dev = rodio::cpal::default_host().default_output_device().ok_or(rodio::StreamError::NoDevice)?;
-    Output::open(&dev)
+    crate::audio::output::open_default()
 }
 
 #[cfg(windows)]

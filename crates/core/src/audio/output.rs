@@ -73,21 +73,67 @@ fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMix
     TAP.writes.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Платформенный звуковой выход. По умолчанию это cpal; платформа, которой
+/// cpal/ALSA не подходит, подставляет свой транспорт (на Авроре — libpulse-simple).
+pub trait Transport {
+    fn sample_rate(&self) -> u32;
+    /// Новый Sink на этом выходе.
+    fn sink(&self) -> Sink;
+    /// Поток сообщил об ошибке и больше не надёжен.
+    fn broken(&self) -> bool;
+}
+
 pub struct Output {
+    inner: Box<dyn Transport>,
+}
+
+/// Выход cpal с микшером rodio, который замечает поломку потока.
+struct CpalTransport {
     _stream: cpal::Stream,
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
 }
 
-/// Открыть выход по умолчанию. Платформа, которой cpal/ALSA не подходит,
-/// подменяет эту функцию своим бэкендом (на Авроре — прямой PulseAudio).
+impl Transport for CpalTransport {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn sink(&self) -> Sink {
+        let (sink, queue) = Sink::new_idle();
+        self.mixer.add(queue);
+        sink
+    }
+
+    fn broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+    }
+}
+
+type Opener = fn() -> Result<Output, StreamError>;
+static OPENER: std::sync::OnceLock<Opener> = std::sync::OnceLock::new();
+
+/// Подменить выход по умолчанию. Вызывается платформой один раз до первого трека.
+pub fn set_default_output(open: Opener) {
+    let _ = OPENER.set(open);
+}
+
+/// Открыть выход по умолчанию: платформенный транспорт или cpal.
 pub fn open_default() -> Result<Output, StreamError> {
+    if let Some(open) = OPENER.get() {
+        return open();
+    }
     let dev = cpal::default_host().default_output_device().ok_or(StreamError::NoDevice)?;
     Output::open(&dev)
 }
 
 impl Output {
+    /// Готовый платформенный выход.
+    pub fn from_transport(inner: Box<dyn Transport>) -> Output {
+        Output { inner }
+    }
+
     /// Поток с настройками устройства по умолчанию, а если не открылся, с любыми поддерживаемыми.
     pub fn open(dev: &cpal::Device) -> Result<Output, StreamError> {
         let default = dev.default_output_config().map_err(StreamError::DefaultStreamConfigError)
@@ -122,23 +168,21 @@ impl Output {
         .map_err(StreamError::BuildStreamError)?;
         stream.play().map_err(StreamError::PlayStreamError)?;
         TAP.rate.store(sample_rate, Ordering::Relaxed);
-        Ok(Output { _stream: stream, mixer, sample_rate, broken })
+        Ok(Output::from_transport(Box::new(CpalTransport { _stream: stream, mixer, sample_rate, broken })))
     }
 
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.inner.sample_rate()
     }
 
     /// Новый Sink на этом выходе.
     pub fn sink(&self) -> Sink {
-        let (sink, queue) = Sink::new_idle();
-        self.mixer.add(queue);
-        sink
+        self.inner.sink()
     }
 
     /// Поток сообщил об ошибке и больше не надёжен.
     pub fn broken(&self) -> bool {
-        self.broken.load(Ordering::Relaxed)
+        self.inner.broken()
     }
 }
 

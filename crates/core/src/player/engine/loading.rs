@@ -12,6 +12,20 @@ use crate::player::{Audio, Cmd, Msg, PrefetchKey};
 use super::Engine;
 
 pub(super) fn load_track(api: &Api, t: &Track, quality: u8) -> Res<Audio> {
+    // Офлайн-кэш платформы: локальный файл важнее сети. Если он битый,
+    // молча откатываемся к обычной загрузке.
+    if let Some((path, format)) = crate::player::local_track(t) {
+        match Buf::local(&path) {
+            Ok(buf) => match Decoded::open(buf.reader()) {
+                Ok(dec) => {
+                    log(format!("офлайн: играем {}", path.display()));
+                    return Ok((buf, dec, format));
+                }
+                Err(e) => log(format!("офлайн {}: {e}", path.display())),
+            },
+            Err(e) => log(format!("офлайн {e}")),
+        }
+    }
     let link = api.stream_url(&t.id, quality)?;
     if !link.expects_flac() {
         return open_track(api, t, link);

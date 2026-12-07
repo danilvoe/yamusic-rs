@@ -160,6 +160,23 @@ impl PrefetchKey {
 
 type Audio = (Arc<Buf>, Decoded, String);
 
+/// Платформенный офлайн-кэш: путь к файлу трека и подпись формата.
+/// `None` — трек не скачан, играем из сети.
+pub type LocalTrack = Arc<dyn Fn(&Track) -> Option<(std::path::PathBuf, String)> + Send + Sync>;
+
+static LOCAL_TRACK: Mutex<Option<LocalTrack>> = Mutex::new(None);
+
+/// Подключить локальный источник треков. Вызывается платформой один раз.
+#[allow(dead_code)]
+pub fn set_local_track(source: Option<LocalTrack>) {
+    *LOCAL_TRACK.lock().unwrap() = source;
+}
+
+pub(crate) fn local_track(t: &Track) -> Option<(std::path::PathBuf, String)> {
+    let source = LOCAL_TRACK.lock().unwrap().clone();
+    source.and_then(|f| f(t))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reaction {
     Like,
