@@ -69,6 +69,17 @@ export struct PlaylistRow {
     has: bool,
 }
 
+/// Текст, который можно выделить и скопировать (vendored Slint 1.19.1).
+/// На устройстве копирование работает с аппаратной клавиатурой (Ctrl+C).
+component SelectableText inherits StyledText {
+    in property <brush> color <=> self.default-color;
+    in property <length> font-size <=> self.default-font-size;
+    selectable: true;
+    wrap: word-wrap;
+    selection-background-color: Theme.accent;
+    selection-foreground-color: Theme.on-accent;
+}
+
 /// Закреплённый альбом, плейлист, артист или волна.
 export struct PinRow {
     title: string,
@@ -3122,7 +3133,7 @@ component PlayerOverlay inherits Rectangle {
             }
 
             // Авторы и источник: мелкая подпись под строками, не мешает прокрутке.
-            if Now.lyrics-writers != "" || Now.lyrics-source != "": Text {
+            if Now.lyrics-writers != "" || Now.lyrics-source != "": SelectableText {
                 text: (Now.lyrics-writers != "" ? "Авторы: " + Now.lyrics-writers : "")
                     + (Now.lyrics-writers != "" && Now.lyrics-source != "" ? "\n" : "")
                     + (Now.lyrics-source != "" ? "Источник: " + Now.lyrics-source : "");
@@ -3347,13 +3358,13 @@ component PlayerOverlay inherits Rectangle {
                 max-lines: 2;
                 overflow: elide;
             }
-            if Now.about-artists != "": Text {
+            if Now.about-artists != "": SelectableText {
                 text: Now.about-artists;
                 color: Theme.sub;
                 font-size: 13px;
                 overflow: elide;
             }
-            if Now.about-album != "": Text {
+            if Now.about-album != "": SelectableText {
                 text: Now.about-album;
                 color: Theme.muted;
                 font-size: 12px;

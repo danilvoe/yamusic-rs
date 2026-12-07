@@ -94,6 +94,10 @@ codegen-units = 16
 # портретный UI показывается боком. Копия в репозитории нужна, потому что
 # cross собирает git-зависимости из своего кэша и правку кэша не видит.
 [patch.crates-io]
+# Slint 1.19.1 с выделяемым текстом (общий vendor апстрима): StyledText получает
+# вес шрифта, перенос и выделение. Версия совпадает с crates.io 1.19.1.
+i-slint-core = { path = "../vendor/i-slint-core" }
+i-slint-compiler = { path = "../vendor/i-slint-compiler" }
 winit = { path = "vendor/winit" }
 # Skia m153 не компилируется clang'ом с libstdc++ (std::views::reverse в
 # src/pdf/SkPDFTag.cpp). PDF в приложении не нужен, поэтому выключен в
