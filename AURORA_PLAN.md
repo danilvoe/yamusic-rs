@@ -23,9 +23,9 @@
 
 1. Рабочий клиент под ОС Аврора 5.x: aarch64, armv7hl (Aurora 5.1) и эмулятор
    x86_64 для разработки.
-2. Общий код ядра (`src/api.rs`, `src/player.rs`, `src/stream.rs`,
-   `src/client.rs`, `src/ynison.rs`, `src/assets.rs`…) не дублируется —
-   подключается через `#[path]`, как в `android/`.
+2. Общее ядро (`crates/core`: API, плеер, звук, данные, настройки) не
+   дублируется — подключается path-зависимостью `yamusic-core`; платформенный
+   слой Авроры остаётся в `aurora/src`.
 3. Мобильный UI на Slint (портрет, touch), без десктопного хрома.
 4. Установка подписанным RPM, прохождение `rpm-validator`.
 5. Публикация форка с регулярными сборками и исходниками (GPL-3.0-only).
@@ -50,8 +50,9 @@
 ## 2. Определения архитектуры
 
 - `aurora/` — отдельный крейт со своим `Cargo.toml`, `Cargo.lock` и target.
-  Общий код подключается через `#[path = "../../src/…"]`; копировать
-  `api.rs`/`player.rs`/… в `aurora/src` нельзя.
+  Общее ядро подключается path-зависимостью на `crates/core`; копировать
+  `api`/`player`/`audio` в `aurora/src` нельзя. Платформенные адаптеры
+  (`sys`, `secret`, `output`, `media`, `images`) живут в `aurora/src`.
 - Рендер: Slint 1.19, `renderer-skia` на устройстве, `renderer-software` — для
   CI и хоста. `vendor/winit` — форк `lmaxyz/winit` с патчами портрета и
   transform, `lmaxyz/glutin` — EGL-фикс. Окно одно: все экраны и оверлеи живут
@@ -195,6 +196,29 @@ Slint/skia/symphonia обновлены. Подробности — в `AURORA_H
   `new-episodes` и `nm-category:` открываются в браузере, как раньше.
 - [ ] **Пин `bindgen`/`syn`** в `aurora/Cargo.lock` хрупкий: после
   `cargo update` проверить, что сборка Skia не вернулась на `syn 3`.
+
+### Merge 1.2.0
+
+Merge `upstream/main` (`7e7550d`, `v1.2.0`) выполнен в `aurora`; апстрим
+перешёл на крейт `yamusic-core`. Ветка `main` — только зеркало `upstream/main`,
+все работы — в `aurora`.
+
+- [x] **Перенести дерево 1.2.0 и патчи ядра.** `merge upstream 1.2.0`,
+  платформенный `Transport`, `Buf::local`, `set_local_track`, MPRIS app_id.
+- [x] **Перевести `aurora/` на `yamusic-core`.** Убраны 21 `#[path]`, добавлены
+  реэкспорты, `config::init`, адаптер обложек, Pulse-выход, Rust 1.95.
+- [x] **Сборка без ALSA.** cpal в ядре за фичей `cpal`; aarch64 RPM проходит
+  `rpm-validator`, в `NEEDED` нет `libasound.so.2`.
+- [x] **Проверка на TrustPhone T1:** RPM `1.2.0-6`, запуск, вход, звук через
+  PulseAudio, MPRIS `Play`, `LoopStatus`, офлайн-скачивание, «Тайник»,
+  «Волна на двоих», ползунок кроссфейда, ±15/30 с в подкасте.
+- [x] **Выделение текста:** vendored Slint 1.19.1, `SelectableText` в «О треке»
+  и подписи авторов; на устройстве проверен рендер, копирование — Ctrl+C.
+- [ ] **Довести UI 1.2.0:** загрузка своих треков — единственный оставшийся
+  пункт.
+- [ ] **armv7hl 1.2.0:** собрать и проверить на Aurora 5.1.
+- [ ] **Финальный Release:** поднять `Release`, собрать aarch64/armv7hl,
+  подписать, опубликовать, поставить тег `aurora-v1.2.0-rN`.
 
 ### DoD остатка
 

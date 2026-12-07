@@ -11,8 +11,8 @@ dockerfile = "./Dockerfile.aarch64"
 # каталог sysroot в контейнер по тому же пути.
 [target.aarch64-unknown-linux-gnu.env]
 passthrough = ["PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR", "SKIA_GN_ARGS"]
-# Корень репозитория нужен, потому что aurora/ подключает ../src через #[path],
-# а cross монтирует только сам крейт.
+# Корень репозитория нужен, потому что aurora/ подключает ядро ../crates/core
+# и vendor Slint/Skia, а cross монтирует только сам крейт.
 volumes = ["PKG_CONFIG_SYSROOT_DIR", "AURORA_REPO_ROOT"]
 
 # x86_64 для эмулятора. Стоковый ubuntu:24.04 (GCC 13) даёт libstdc++ новее

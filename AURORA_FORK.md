@@ -12,9 +12,10 @@
   Такая правка минимальна, проверяется корневой сборкой и фиксируется здесь.
 - Корневой `Cargo.toml`/`Cargo.lock` не меняются. `aurora/` — отдельное рабочее
   пространство со своим lock, как `android/`.
-- Общий код (`api`, `player`, `stream`, `client`, `ynison`, `assets`, …)
-  подключается через `#[path = "../../src/…"]`. Десктопный `gui.rs`, `discord.rs`,
-  `tray.rs`, `smtc.rs` в сборку Авроры не входят.
+- Общее ядро `yamusic-core` (`crates/core`: `api`, `player`, `audio`, `data`,
+  `config`) подключается path-зависимостью. Десктопные `src/gui`,
+  `src/platform/{discord,tray,smtc,update}.rs` в сборку Авроры не входят.
+  `src/platform/mpris.rs` подключается как платформенный адаптер.
 - Локальные отличия держим в `aurora/src`: `sys.rs`, `secret.rs`, `output.rs`,
   `media.rs`. Их API совпадает с Android/десктопом; в общем коде только вынесена
   точка входа аудиовыхода (`output::open_default`) и параметризован DesktopEntry
@@ -36,7 +37,7 @@
 | `sys.rs` | Нет JNI/Windows API: XDG-пути, `xdg-open`, hostname, общий экземпляр, `libappdir`/D-Bus на следующих этапах |
 | `secret.rs` | Sailjail уже изолирует `config.json`; `seal()` возвращает `None`, токен лежит в файле с правами 0600 |
 | `output.rs` | В образе нет `libasound_module_pcm_pulse.so`, поэтому вместо cpal/ALSA — `libpulse-simple` через dlopen; `player.rs` видит тот же `Output` |
-| `media.rs` | Вместо Android MediaService: запускает общий `src/mpris.rs`, `libaudioresource`, `libkeepalive-glib` |
+| `media.rs` | Вместо Android MediaService: запускает общий `src/platform/mpris.rs`, `libaudioresource`, `libkeepalive-glib` |
 | `ui/` | Мобильный UI на базе `android/ui`; перенос — фаза 2 |
 
 ## Реестр отличий
@@ -52,10 +53,12 @@
 
 | Что | Где | Зачем | Статус в `upstream/main` |
 |---|---|---|---|
-| `Buf::local` | `src/stream.rs` | чтение локального файла для офлайн-плеера | `нет` |
-| `set_local_track` | `src/player.rs` | локальный источник в `load_track` | `нет` |
-| `output::open_default()` | `src/output.rs` | выбор аудиовыхода платформой | `нет` |
-| MPRIS DesktopEntry | `src/mpris.rs` | имя MPRIS-сервиса для Авроры | `нет` |
+| `Buf::local` | `crates/core/src/audio/stream.rs` | чтение локального файла для офлайн-плеера | `нет` |
+| `set_local_track` | `crates/core/src/player/mod.rs` | локальный источник в `load_track` | `нет` |
+| `audio::output::Transport` + `set_default_output` | `crates/core/src/audio/output.rs` | выбор аудиовыхода платформой | `нет` |
+| Фича `cpal` в ядре | `crates/core/Cargo.toml` | без неё в сборку Авроры не тянется ALSA | `нет` |
+| MPRIS DesktopEntry | `src/platform/mpris.rs` | имя MPRIS-сервиса для Авроры | `нет` |
+| `yamusic-core` path-зависимость | `aurora/Cargo.toml` | ванильное ядро 1.2.0 вместо `#[path]` | `нет (архитектура форка)` |
 | «Моя полка» (вкладка) | `aurora/src/nonmusic.rs` | данные полки и разбиение на разделы | `заменено`: берём ванильный `Api::bookshelf` (1.1.11); свои ленты книг/подкастов остаются — мобильного UI в апстриме нет |
 | Автоповтор входа после сетевой ошибки | `aurora/src/netretry.rs` | повтор упавших экранов и получения кода входа | `оставляем: причина`: ванильный повтор в `player.rs` работает только при готовом `api`, а код устройства наш слой получает заново |
 | «Движение волны» | `aurora/src/blob.rs`, `mood.rs`, `ui/app.slint` | градиенты без GL | `оставляем: причина`: шейдер апстрима требует GL/wgpu, на Авроре контекст занят Skia |
@@ -96,6 +99,25 @@
   остальные две пока уходят в браузер.
 - Что осталось до релиза — `AURORA_PLAN.md`, раздел «Merge 1.1.11: что
   осталось»; ход работ — `AURORA_HISTORY.md`.
+
+### Сверка с `upstream/main` (2026-12-07, 1.2.0)
+
+- `upstream/main` — `7e7550d` (`v1.2.0`). Апстрим перестроил код в крейт
+  `yamusic-core` (`crates/core`) и слой `src/platform`; в общем ядре больше нет
+  Slint и привязки к ОС. Локальный `main` переведён на тег fast-forward.
+- Порт переведён с 21 `#[path]` на path-зависимость `yamusic-core`: экраны
+  получают прежние пути через реэкспорты в `aurora/src/lib.rs`.
+- Патчи ядра из реестра выше перенесены в новые файлы. Звуковой выход теперь
+  платформенный `Transport`, cpal включается фичей `cpal` и на Авроре выключен;
+  иначе в бинарник тянулся ALSA и валидатор запрещал `libasound.so.2`.
+- `save_track`/`saved_already` получили `Naming` и `vendor`; офлайн-кэш Авроры
+  хранит файлы в «Исполнитель/Альбом» и ведёт `offline/index.json` (id → путь).
+- В мобильный UI перенесены: длина кроссфейда 1–10 с, ±15/30 с для подкастов,
+  обновление истории после прослушивания, переход к исполнителю с волны,
+  «Тайник» и «Моя волна на двоих».
+- Не переносим: классическую тему, Discord и оконные фиксы десктопа. Выделение
+  текста через vendored Slint и загрузка своих треков остаются в плане.
+- Ход работ и проверки — `AURORA_HISTORY.md`; остаток — `AURORA_PLAN.md`.
 
 ## Статус
 

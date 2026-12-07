@@ -31,10 +31,10 @@
 
 Главное правило проекта: **проект живёт форком и в общую кодовую базу не
 сливается.** Апстрим — источник ванильного кода и исправлений, а не целевое
-дерево. При этом **правки общего `src/` нежелательны и остаются главным
-ограничением**: сначала решение ищется в `aurora/`, и только если иначе нельзя —
-минимальная правка, полезная всем платформам. Отдельные PR в апстрим — необязательный
-бонус, а не путь развития.
+дерево. При этом **правки общего ядра `crates/core` нежелательны и остаются
+главным ограничением**: сначала решение ищется в `aurora/`, и только если иначе
+нельзя — минимальная правка, полезная всем платформам. Отдельные PR в апстрим —
+необязательный бонус, а не путь развития.
 
 ---
 
@@ -43,15 +43,16 @@
 1. **Не менять корневые `Cargo.toml` и `Cargo.lock` ради Авроры.** У `aurora/`
    свой `Cargo.toml`, свой `Cargo.lock`, свой target-каталог. Форк `winit`,
    Skia и glutin не должны попадать в Windows/Linux/Android-релизы.
-2. **Общий код подключается через `#[path = "../../src/…"]`.** Не копировать
-   `api.rs`, `player.rs`, `stream.rs`, `client.rs`, `ynison.rs`, `assets.rs` в
-   `aurora/src`.
-3. **Правки в общем `src/` — только если без них нельзя и изменение полезно
+2. **Общее ядро подключается path-зависимостью на `crates/core`.** Не копировать
+   `api`, `player`, `audio`, `data`, `config` в `aurora/src`. Модули ядра
+   реэкспортируются из `aurora/src/lib.rs`, чтобы экраны не меняли пути.
+3. **Правки в `crates/core` — только если без них нельзя и изменение полезно
    всем платформам.** Такие правки минимальны, проверяются корневой сборкой и
-   фиксируются в `AURORA_FORK.md`. Пример допустимого: `output::open_default()`,
-   `Buf::local`, `set_local_track`.
-4. **Не включать в сборку Авроры** `gui.rs`, `discord.rs`, `tray.rs`, `smtc.rs`,
-   `update.rs`. Это десктоп/Windows-код.
+   фиксируются в `AURORA_FORK.md`. Пример допустимого: платформенный
+   `audio::output::Transport`, фича `cpal`, `Buf::local`, `set_local_track`.
+4. **Не включать в сборку Авроры** `src/gui`, `src/platform/{discord,tray,smtc,update}.rs`
+   и `src/vibe.rs`. Это десктоп/Windows-код. `src/platform/mpris.rs` подключается
+   как платформенный адаптер.
 5. **Не добавлять Qt/QML, Android-runtime («Авроид»), Electron.** UI — Slint.
 6. **Одно окно.** Все экраны и оверлеи живут внутри `App` в
    `aurora/ui/app.slint`. Отдельные Wayland-окна ломают запуск с лончера.
@@ -90,7 +91,9 @@
 
 ```text
 .
-├── Cargo.toml, Cargo.lock, src/, ui/     # апстрим: десктоп/Windows/Android
+├── Cargo.toml, Cargo.lock, src/, ui/     # апстрим: десктопный GUI
+├── crates/core/                          # общее ядро: api, player, audio, data, config
+├── vendor/                               # Slint 1.19.1 апстрима (десктоп/Android)
 ├── android/                              # Android-крейт (образец для aurora)
 ├── aurora/
 │   ├── Cargo.toml, Cargo.lock            # отдельное workspace
@@ -132,7 +135,7 @@
 | `aurora/Cargo.toml`, `aurora/Cargo.lock` | зависимости и патчи |
 | `aurora/src/sys.rs`, `secret.rs`, `output.rs`, `media.rs`, `session.rs` | платформенные инварианты |
 | `aurora/rpm/ru.lifeteo.yamusicrs.spec` | версия, Release, зависимости |
-| корневой `src/*` | влияет на все платформы |
+| `crates/core/*` | ядро, влияет на все платформы |
 
 ---
 
@@ -187,7 +190,7 @@ AURORA_SIGN=0 ./build.sh x86_64   # только локальный rpmbuild
 
 ### Корневая сборка
 
-Если менялся общий `src/`, дополнительно проверь корень:
+Если менялось ядро `crates/core` или общий `src/`, дополнительно проверь корень:
 
 ```sh
 cargo check --all-targets
@@ -234,7 +237,7 @@ journalctl --namespace=apps -f      # логи песочницы с 5.2.1
 
 ### Общий плеер
 
-Ключевые типы — в `src/player.rs`:
+Ключевые типы — в `crates/core/src/player/mod.rs`:
 
 - `Cmd`: `PlayPause`, `Resume`, `Next`, `Prev`, `Jump`, `Wave(Source)`,
   `PlayList { source, tracks, start, after }`, `LikeTrack`, `Repeat`,
@@ -729,7 +732,7 @@ rpm/*.spec             → родитель
 Проект: yamusic-rs, ветка aurora, порт на ОС Аврора. Правила: AGENTS.md.
 Задача (medium): выясни, как устроен экран коллекции и какие API он вызывает.
 Прочитай: aurora/src/collection.rs, aurora/src/lib.rs (участок входа),
-aurora/ui/app.slint (CollectionPage), src/api.rs (collection_tabs, playlist, album).
+aurora/ui/app.slint (CollectionPage), crates/core/src/api (collection_tabs, playlist, album).
 Ответь: 1) поток данных от входа до строки UI; 2) где хранятся индексы;
 3) как отбрасываются поздние ответы; 4) какие точки интеграции нужны новому
 экрану; 5) точные пути и номера строк. Не предлагай рефакторинг.
@@ -739,14 +742,14 @@ aurora/ui/app.slint (CollectionPage), src/api.rs (collection_tabs, playlist, alb
 
 ```text
 Ты general-агент. Работай в отдельном worktree, не в основном checkout.
-Контекст: yamusic-rs/aurora, ОС Аврора 5.2, Slint 1.18, общий код через #[path].
+Контекст: yamusic-rs/aurora, ОС Аврора 5.2, Slint 1.19, ядро через path-зависимость.
 Сначала прочитай AGENTS.md и аналогичный модуль aurora/src/search.rs.
 
 Цель: реализовать модуль aurora/src/podcasts.rs — загрузка подкастов и
 состояние экрана. UI и lib.rs не трогай: их интегрирует родитель.
 
 Можно менять: aurora/src/podcasts.rs (создать).
-Нельзя: корневой Cargo.toml/lock, корневой src/api.rs (используй существующие
+Нельзя: корневой Cargo.toml/lock, crates/core (используй существующие
 методы), aurora/Cargo.toml, aurora/src/lib.rs, aurora/ui/app.slint,
 vendor/*, rpm/*.
 
@@ -832,7 +835,7 @@ Worktree:
 - [ ] Прочитал ли я аналогичный модуль и не изобрёл ли новый паттерн?
 - [ ] Не дублирую ли я функционал, который уже есть или появился в `upstream/main`?
 - [ ] Не трогал ли корневой `Cargo.toml`/`Cargo.lock`?
-- [ ] Не скопировал ли общий код вместо `#[path]`?
+- [ ] Не скопировал ли код ядра вместо path-зависимости на `crates/core`?
 - [ ] Есть ли `seq`/id-защита и `clear()`?
 - [ ] Не добавил ли сеть/диск на UI-поток?
 - [ ] Проходят ли `check`, `clippy`, тесты?
