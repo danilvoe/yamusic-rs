@@ -1,13 +1,18 @@
 //! Офлайн-кэш скачанных треков.
 //!
-//! Файлы лежат в `~/.local/share/ru.lifeteo/yamusicrs/offline` без подпапок:
-//! имя — id трека, поэтому поиск при воспроизведении не зависит от названий.
+//! Файлы лежат в `~/.local/share/ru.lifeteo/yamusicrs/offline` в папках
+//! «Исполнитель/Альбом» с номерами треков, как у апстрима. Поиск при
+//! воспроизведении идёт по индексу `offline/index.json` (id → путь), поэтому
+//! переименование файлов не ломает офлайн. Старые плоские файлы `<id>.<ext>`
+//! продолжают находиться до повторного скачивания.
 //! Каталог скрытый, права 0700, файлы 0600. При выходе из аккаунта каталог
 //! переименовывается и удаляется в фоне; при удалении пакета APM стирает
 //! данные приложения сам.
 
 use crate::config::log;
+use crate::save;
 use crate::sys;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -54,6 +59,16 @@ pub fn lookup(id: &str) -> Option<(PathBuf, String)> {
         return None;
     }
     let _guard = LOCK.lock().ok()?;
+    let index = read_index();
+    if let Some(rel) = index.get(id) {
+        let path = dir().join(rel);
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_uppercase) {
+            if path.metadata().is_ok_and(|m| m.len() > 0) {
+                return Some((path, ext));
+            }
+        }
+    }
+    // Кэш прежних версий: файл `<id>.<ext>` прямо в корне.
     let stem = file_stem(id)?;
     EXTENSIONS.iter().find_map(|ext| {
         let path = dir().join(format!("{stem}.{ext}"));
@@ -68,31 +83,71 @@ pub fn has(id: &str) -> bool {
     lookup(id).is_some()
 }
 
-/// Переложить готовый файл в кэш. `file` обычно лежит во временном каталоге.
-pub fn store(file: &Path, id: &str) -> Result<PathBuf, String> {
+/// Относительный путь файла в кэше: «Исполнитель/Альбом/NN - Исполнитель - Название.ext».
+pub fn relative(t: &crate::api::Track, ext: &str) -> PathBuf {
+    let artist = if t.artists.trim().is_empty() { "Неизвестный исполнитель" } else { t.artists.as_str() };
+    let album = if t.album_title.trim().is_empty() { "Без альбома" } else { t.album_title.as_str() };
+    let (folder, naming) = save::list_dir(Some(artist), album);
+    folder.join(format!("{}.{ext}", save::track_file_stem(t, naming)))
+}
+
+/// Переложить готовый файл в кэш по относительному пути `relative`.
+pub fn store(file: &Path, id: &str, relative: &Path) -> Result<PathBuf, String> {
     let _guard = LOCK.lock().map_err(|_| "офлайн-кэш заблокирован")?;
     if !OPEN.load(Ordering::SeqCst) {
         return Err("офлайн-кэш закрыт".into());
     }
-    let dir = dir();
-    private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let stem = file_stem(id).ok_or("пустой id трека")?;
-    let ext = file
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| EXTENSIONS.contains(e))
-        .unwrap_or("mp3");
-    let dst = dir.join(format!("{stem}.{ext}"));
+    let root = dir();
+    private_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let dst = root.join(relative);
+    if let Some(parent) = dst.parent() {
+        private_dir(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
     if std::fs::rename(file, &dst).is_err() {
         std::fs::copy(file, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
         let _ = std::fs::remove_file(file);
     }
     private_file(&dst).map_err(|e| format!("{}: {e}", dst.display()))?;
-    // Старое качество того же трека больше не нужно.
-    for old in EXTENSIONS.iter().filter(|e| **e != ext) {
-        let _ = std::fs::remove_file(dir.join(format!("{stem}.{old}")));
+
+    let mut index = read_index();
+    let rel = relative.to_string_lossy().to_string();
+    if let Some(old) = index.insert(id.to_string(), rel) {
+        let old = root.join(old);
+        if old != dst {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    write_index(&index)?;
+    // Старое качество и старое плоское имя того же трека больше не нужны.
+    if let Some(stem) = file_stem(id) {
+        for ext in EXTENSIONS {
+            let legacy = root.join(format!("{stem}.{ext}"));
+            if legacy != dst {
+                let _ = std::fs::remove_file(legacy);
+            }
+        }
     }
     Ok(dst)
+}
+
+fn index_path() -> PathBuf {
+    dir().join("index.json")
+}
+
+fn read_index() -> HashMap<String, String> {
+    std::fs::read_to_string(index_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_index(index: &HashMap<String, String>) -> Result<(), String> {
+    let path = index_path();
+    let tmp = path.with_extension("json.part");
+    let text = serde_json::to_string(index).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    private_file(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Удалить кэш при выходе из аккаунта. Каталог сначала переименовывается,
@@ -202,7 +257,8 @@ mod tests {
         let src = base.join("track.mp3");
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(&src, b"ID3test").unwrap();
-        let dst = store(&src, "12345").unwrap();
+        let dst = store(&src, "12345", Path::new("Исполнитель/Альбом/01 - Трек.mp3")).unwrap();
+        assert!(dst.ends_with("Исполнитель/Альбом/01 - Трек.mp3"));
         assert_eq!(lookup("12345"), Some((dst, "MP3".into())));
         assert!(has("12345"));
         clear();

@@ -74,7 +74,10 @@ pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
                 } else {
                     set_current(Some(&t.id));
                     let vendor = concat!("yamusic-rs ", env!("CARGO_PKG_VERSION"));
-                    match save_track(&api, &tmp, t, Naming::Plain, flac, vendor, &STOP).and_then(|file| offline::store(&file, &t.id)) {
+                    match save_track(&api, &tmp, t, Naming::Plain, flac, vendor, &STOP).and_then(|file| {
+                        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("mp3");
+                        offline::store(&file, &t.id, &offline::relative(t, ext))
+                    }) {
                         Ok(path) => {
                             log(format!("скачивание: «{}» → {}", t.title, path.display()));
                             ok += 1;

@@ -31,6 +31,7 @@ fn main() {
     // rpath валидатор Авроры считает предупреждением.
     println!("cargo:rustc-link-arg=-Wl,--disable-new-dtags,-rpath=/usr/share/ru.lifeteo.yamusicrs/lib");
 
+
     let Ok(sysroot) = env::var("PKG_CONFIG_SYSROOT_DIR") else { return };
     let sysroot = PathBuf::from(sysroot);
     if !sysroot.is_dir() {

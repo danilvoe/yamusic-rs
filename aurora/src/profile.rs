@@ -39,6 +39,8 @@ struct St {
     loaded: bool,
     error: String,
     active: bool,
+    /// Сколько прослушиваний уже учтено: после новых история перезагружается.
+    plays: u64,
     playlists: Vec<Playlist>,
     days: Vec<Day>,
     /// Строки интерфейса параллельны сохранённым данным.
@@ -73,6 +75,7 @@ pub fn start(ui: &App, api: Arc<Api>, images: Images, player: Player) {
             loaded: false,
             error: String::new(),
             active: true,
+            plays: u64::MAX,
             playlists: Vec::new(),
             days: Vec::new(),
             playlist_rows: Vec::new(),
@@ -121,9 +124,16 @@ pub fn ensure_loaded() {
     let snap = ST.with(|s| {
         let mut slot = s.borrow_mut();
         let st = slot.as_mut()?;
-        if !st.active || st.busy || st.loaded || !st.error.is_empty() {
+        if !st.active || st.busy || !st.error.is_empty() {
             return None;
         }
+        // Сервер учел новое прослушивание — история устарела, даже если экран
+        // уже открыт. Без этого списка не появляются треки текущей сессии.
+        let plays = st.player.state().plays_sent;
+        if st.loaded && st.plays == plays {
+            return None;
+        }
+        st.plays = plays;
         st.busy = true;
         Some((st.ui.clone(), st.api.clone(), st.seq))
     });

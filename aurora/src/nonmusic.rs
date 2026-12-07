@@ -24,6 +24,10 @@ pub enum Shelf {
     Books,
     Podcasts,
     Liked,
+    /// «Моя волна на двоих»: комнаты из `/wave/rooms`.
+    Vibe,
+    /// «Тайник»: забытые лайки из коллекции.
+    Stash,
 }
 
 impl Shelf {
@@ -31,7 +35,7 @@ impl Shelf {
         match self {
             Self::Books => Some(0),
             Self::Podcasts => Some(1),
-            Self::Liked => None,
+            Self::Liked | Self::Vibe | Self::Stash => None,
         }
     }
 
@@ -40,6 +44,8 @@ impl Shelf {
             Self::Books => "Книги",
             Self::Podcasts => "Подкасты",
             Self::Liked => "Моя полка",
+            Self::Vibe => "Моя волна на двоих",
+            Self::Stash => "Тайник",
         }
     }
 
@@ -57,9 +63,21 @@ impl Shelf {
             "shelf:books" | "landing:non_music" | "landing:non_music:0" => Some(Self::Books),
             "shelf:podcasts" | "landing:non_music:1" => Some(Self::Podcasts),
             "shelf" | "shelf:my" | "bookshelf" => Some(Self::Liked),
+            "vibe" | "vibe:rooms" => Some(Self::Vibe),
+            "stash" | "stash:tracks" => Some(Self::Stash),
             _ => None,
         }
     }
+}
+
+/// Открыть «Мою волну на двоих».
+pub fn open_vibe() {
+    open(Shelf::Vibe);
+}
+
+/// Открыть «Тайник».
+pub fn open_stash() {
+    open(Shelf::Stash);
 }
 
 /// Серверная карточка «Моя полка» приходит как веб-ссылка
@@ -308,17 +326,19 @@ pub fn activate(row: i32) {
                 let sec = st.sections.get(section)?;
                 Some((
                     st.player.clone(),
+                    st.api.clone(),
                     st.ui.clone(),
                     Activated::Track { title: sec.title.clone(), tracks: sec.tracks.clone(), index },
                 ))
             }
             Action::Card { section, index } => {
                 let card = st.sections.get(section)?.cards.get(index)?.clone();
-                Some((st.player.clone(), st.ui.clone(), Activated::Card(Box::new(card))))
+                Some((st.player.clone(), st.api.clone(), st.ui.clone(), Activated::Card(Box::new(card))))
             }
         }
     });
-    let Some((player, weak, activated)) = snap else { return };
+    // Для трека API не нужен, но общий кортеж проще, чем два варианта.
+    let Some((player, api, weak, activated)) = snap else { return };
 
     match activated {
         Activated::Track { title, tracks, index } => {
@@ -327,7 +347,7 @@ pub fn activate(row: i32) {
         }
         Activated::Card(card) => {
             let Some(ui) = weak.upgrade() else { return };
-            card_action(&player, &ui, &card);
+            card_action(&api, &player, &ui, &card);
         }
     }
 }
@@ -353,10 +373,42 @@ fn play_list(player: &Player, source: Source, tracks: Vec<Track>, start: usize) 
 }
 
 /// Карточка блока: книга, плейлист, исполнитель, станция или ссылка.
-fn card_action(player: &Player, ui: &App, card: &LCard) {
+fn card_action(api: &Api, player: &Player, ui: &App, card: &LCard) {
     let target = card.target.trim();
     if target.is_empty() {
         log(format!("книги и подкасты: у карточки «{}» нет ссылки", card.title));
+        return;
+    }
+    // Комната «Моей волны на двоих»: первый тап включает станцию, повторный
+    // на играющей комнате выходит из неё и обновляет список.
+    if let Some(id) = target.strip_prefix("vibe:") {
+        let station = card.sub2.clone();
+        if station.is_empty() {
+            log(format!("волна на двоих: у комнаты «{}» нет станции", card.title));
+            return;
+        }
+        let current = player.state().source.station().map(str::to_string);
+        if current.as_deref() == Some(station.as_str()) {
+            match api.exit_vibe_room(id) {
+                Ok(()) => {
+                    log(format!("волна на двоих: вышли из «{}»", card.title));
+                    open_vibe();
+                }
+                Err(e) => log(format!("волна на двоих: выход: {e}")),
+            }
+            return;
+        }
+        if player.state().status != Status::Ready {
+            log("волна на двоих: аккаунт ещё не готов");
+            return;
+        }
+        log(format!("волна на двоих: включаем «{}»", card.title));
+        player.send(Cmd::Wave(Source::Seed {
+            station,
+            header: "Моя волна на двоих".into(),
+            title: card.title.clone(),
+        }));
+        player.send(Cmd::Resume);
         return;
     }
     if is_bookshelf_url(target) {
@@ -461,6 +513,7 @@ fn liked_cards(cards: Vec<api::Card>, shelf: Shelf) -> Vec<LCard> {
         Shelf::Books => &["audiobook"],
         Shelf::Podcasts => &["podcast"],
         Shelf::Liked => &["audiobook", "podcast"],
+        Shelf::Vibe | Shelf::Stash => &[],
     };
     cards
         .into_iter()
@@ -488,6 +541,42 @@ fn lcard(c: api::Card) -> LCard {
 /// Скелет и блоки в одном фоновом потоке. Ошибка отдельного блока не ломает
 /// всю ленту: такой блок просто пропускается.
 fn load(api: &Api, shelf: Shelf, uid: String) -> Result<Vec<Section>, String> {
+    // Комнаты «Моей волны на двоих»: карточка запускает станцию комнаты.
+    if shelf == Shelf::Vibe {
+        let rooms = api.vibe_rooms().map_err(|e| format!("Не удалось загрузить комнаты: {e}"))?;
+        let cards = rooms
+            .into_iter()
+            .map(|room| {
+                let cover = room.avatars.iter().flatten().next().cloned();
+                let station = room.station();
+                LCard {
+                    title: room.name,
+                    subtitle: "Волна на двоих".into(),
+                    // Станция нужна и для запуска, и для выхода повторным тапом.
+                    sub2: station,
+                    covers: cover.into_iter().collect(),
+                    target: format!("vibe:{}", room.id),
+                    kind: "vibe".into(),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        return Ok(vec![Section { title: "Моя волна на двоих".into(), tracks: Vec::new(), cards }]);
+    }
+    // «Тайник»: забытые лайки, сервер отдаёт их в `Collection.stash`.
+    if shelf == Shelf::Stash {
+        let uid = if uid.is_empty() {
+            api.account().map(|a| a.uid).unwrap_or_default()
+        } else {
+            uid
+        };
+        if uid.is_empty() {
+            return Ok(Vec::new());
+        }
+        let collection = api.collection(&uid, 10).map_err(|e| format!("Не удалось загрузить тайник: {e}"))?;
+        let tracks = collection.stash.as_ref().map(|b| b.tracks.clone()).unwrap_or_default();
+        return Ok(vec![Section { title: "Тайник".into(), tracks, cards: Vec::new() }]);
+    }
     // «Моя полка»: разбиение на «Недавно прослушано» и «Любимое» отдаёт
     // ванильный `Api::bookshelf`, своей выборки любимых альбомов не нужно.
     if shelf == Shelf::Liked {

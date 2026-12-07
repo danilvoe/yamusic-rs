@@ -120,11 +120,15 @@ export global Profile {
 export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
+    // id первого исполнителя играющего трека: тап в «Моей волне» открывает его.
+    in-out property <string> artist-id: "";
     in-out property <image> cover;
     // Крупная обложка для полноэкранного плеера: отдельный кэш, чтобы мини-
     // плеер не тянул большие картинки.
     in-out property <image> cover-big;
     in-out property <bool> has-track: false;
+    // Выпуск подкаста или глава книги: показываем перемотку на 15/30 секунд.
+    in-out property <bool> spoken: false;
     in-out property <bool> liked: false;
     // Состояние скачивания текущего трека для кнопки «⇩»: идёт загрузка или
     // файл уже лежит в офлайн-кэше.
@@ -188,6 +192,7 @@ export global Now {
     callback share();
     callback download();
     callback seek(float);
+    callback seek-by(float);
     callback seek-lyric(int);
     callback toggle-repeat();
     callback toggle-shuffle();
@@ -448,6 +453,9 @@ component HomePage inherits Rectangle {
     property <bool> pins-editing: false;
     callback play-wave();
     callback open-wave-settings();
+    callback open-current-artist();
+    callback open-vibe();
+    callback open-stash();
     callback open-pin(int);
     callback unpin(int);
     callback activate(int);
@@ -510,6 +518,68 @@ component HomePage inherits Rectangle {
                 }
                 wave-tune-ta := TouchArea {
                     clicked => { root.open-wave-settings(); }
+                }
+            }
+
+            if Now.artist-id != "": Rectangle {
+                x: 186px;
+                y: 0;
+                width: 150px;
+                height: 40px;
+                border-radius: 20px;
+                background: artist-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "К исполнителю";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                artist-ta := TouchArea {
+                    clicked => { root.open-current-artist(); }
+                }
+            }
+        }
+        // «Волна на двоих» и «Тайник»: отдельные полки, как в апстриме.
+        Rectangle {
+            height: 40px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                width: 178px;
+                height: 40px;
+                border-radius: 20px;
+                background: vibe-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "Волна на двоих";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                vibe-ta := TouchArea {
+                    clicked => { root.open-vibe(); }
+                }
+            }
+            Rectangle {
+                x: 186px;
+                width: 150px;
+                height: 40px;
+                border-radius: 20px;
+                background: stash-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "Тайник";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                stash-ta := TouchArea {
+                    clicked => { root.open-stash(); }
                 }
             }
         }
@@ -1312,6 +1382,68 @@ component SettingsSwitch inherits Rectangle {
     }
 }
 
+/// Ползунок настройки: тап или протяжка по строке, значение — целое.
+component SettingsSlider inherits Rectangle {
+    in property <string> label;
+    in property <int> min: 1;
+    in property <int> max: 10;
+    in property <int> value: 6;
+    callback changed(int);
+
+    height: 64px;
+    border-radius: 14px;
+    background: Theme.card2;
+
+    Text {
+        x: 16px;
+        y: 10px;
+        width: parent.width - 32px;
+        height: 20px;
+        text: root.label + " · " + root.value + " с";
+        color: Theme.text;
+        font-size: 15px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    slider := TouchArea {
+        x: 16px;
+        y: 38px;
+        width: parent.width - 32px;
+        height: 20px;
+        property <float> drag: clamp(self.mouse-x / self.width, 0, 1);
+        property <float> shown: self.pressed ? self.drag : (root.value - root.min) * 1.0 / (root.max - root.min);
+
+        Rectangle {
+            y: 8px;
+            width: parent.width;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.pressed;
+        }
+        Rectangle {
+            y: 8px;
+            width: parent.width * slider.shown;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+        Rectangle {
+            x: clamp(parent.width * slider.shown - 7px, 0px, parent.width - 14px);
+            y: 3px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Theme.accent;
+        }
+
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.changed(root.min + round(self.drag * (root.max - root.min)));
+            }
+        }
+    }
+}
+
 /// Кнопка настройки: то же, что `SegmentButton`, но тянется по ширине строки.
 component ProfileButton inherits Rectangle {
     in property <string> label;
@@ -1366,6 +1498,7 @@ component ProfilePage inherits Rectangle {
     // 0 — высокое, 1 — оптимальное, 2 — экономное.
     in property <int> quality: 0;
     in property <bool> crossfade: false;
+    in property <int> crossfade-len: 6;
     // Фон плеера переливается; выключено — неподвижный градиент без расхода CPU.
     in property <bool> wave-motion: false;
     in property <bool> eq-on: false;
@@ -1376,6 +1509,7 @@ component ProfilePage inherits Rectangle {
     callback test-sound();
     callback quality-changed(int);
     callback crossfade-changed(bool);
+    callback crossfade-len-changed(int);
     callback wave-motion-changed(bool);
     callback eq-toggle();
     callback eq-open-panel();
@@ -1557,9 +1691,16 @@ component ProfilePage inherits Rectangle {
 
                 SettingsHeading { label: "Кроссфейд"; }
                 SettingsSwitch {
-                    label: "Плавный переход, 6 секунд";
+                    label: "Плавный переход";
                     checked: root.crossfade;
                     toggled => { root.crossfade-changed(!root.crossfade); }
+                }
+                if root.crossfade: SettingsSlider {
+                    label: "Длина перехода";
+                    min: 1;
+                    max: 10;
+                    value: root.crossfade-len;
+                    changed(len) => { root.crossfade-len-changed(len); }
                 }
 
                 SettingsHeading { label: "Моя волна"; }
@@ -2583,6 +2724,27 @@ component PlayerOverlay inherits Rectangle {
             height: 78px;
             background: transparent;
 
+            if Now.spoken: Rectangle {
+                x: parent.width / 2 - 174px;
+                y: 20px;
+                width: 48px;
+                height: 38px;
+                border-radius: 12px;
+                background: Theme.card2;
+                Text {
+                    text: "−15";
+                    color: Theme.text;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { Now.seek-by(-15); }
+                }
+            }
+
             Rectangle {
                 x: parent.width / 2 - 106px;
                 y: 13px;
@@ -2639,6 +2801,27 @@ component PlayerOverlay inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     clicked => { Now.next(); }
+                }
+            }
+
+            if Now.spoken: Rectangle {
+                x: parent.width / 2 + 126px;
+                y: 20px;
+                width: 48px;
+                height: 38px;
+                border-radius: 12px;
+                background: Theme.card2;
+                Text {
+                    text: "+30";
+                    color: Theme.text;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { Now.seek-by(30); }
                 }
             }
         }
@@ -3915,6 +4098,8 @@ export component App inherits Window {
     // 0/1/2 — высокое/оптимальное/экономное.
     in-out property <int> quality-index: 0;
     in-out property <bool> crossfade-on: false;
+    // Длина кроссфейда, секунды: 1–10.
+    in-out property <int> crossfade-len: 6;
     // Живой фон полноэкранного плеера (настройка «Движение волны»).
     in-out property <bool> wave-motion: false;
     // Эквалайзер: те же поля, что в `Config`; `eq-preset` — индекс в списке.
@@ -3968,6 +4153,9 @@ export component App inherits Window {
 
     callback select-tab(int);
     callback play-wave();
+    callback open-current-artist();
+    callback open-vibe();
+    callback open-stash();
     callback search-submit(string);
     callback play-result(int);
     callback collection-select(int);
@@ -3991,6 +4179,7 @@ export component App inherits Window {
     callback test-sound();
     callback quality-changed(int);
     callback crossfade-changed(bool);
+    callback crossfade-len-changed(int);
     callback wave-motion-changed(bool);
     callback eq-toggle();
     callback eq-preset-pick(int);
@@ -4055,6 +4244,9 @@ export component App inherits Window {
                     pins: Pins.items;
                     play-wave => { root.play-wave(); }
                     open-wave-settings => { root.open-wave-settings(); }
+                    open-current-artist => { root.open-current-artist(); }
+                    open-vibe => { root.open-vibe(); }
+                    open-stash => { root.open-stash(); }
                     open-pin(index) => { root.open-pin(index); }
                     unpin(index) => { root.unpin-pin(index); }
                     activate(index) => { root.home-activate(index); }
@@ -4093,12 +4285,14 @@ export component App inherits Window {
                     version: root.version;
                     quality: root.quality-index;
                     crossfade: root.crossfade-on;
+                    crossfade-len: root.crossfade-len;
                     wave-motion: root.wave-motion;
                     eq-on: root.eq-on;
                     eq-preset: root.eq-preset;
                     eq-presets: root.eq-presets;
                     quality-changed(index) => { root.quality-changed(index); }
                     crossfade-changed(on) => { root.crossfade-changed(on); }
+                    crossfade-len-changed(len) => { root.crossfade-len-changed(len); }
                     wave-motion-changed(on) => { root.wave-motion-changed(on); }
                     eq-toggle => { root.eq-toggle(); }
                     eq-open-panel => { root.eq-open-panel(); }

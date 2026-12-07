@@ -225,6 +225,11 @@ fn sync_queue(ui: &App, s: &player::Shared) {
 
 /// Перенести состояние общего плеера в Slint: заголовок, обложку, прогресс,
 /// статус подключения и источник.
+/// Подкаст, аудиокнига или сказка: у такого трека полезна перемотка на 15/30 с.
+fn is_spoken(t: &api::Track) -> bool {
+    matches!(t.kind.as_str(), "podcast-episode" | "podcast" | "audiobook" | "fairy-tale")
+}
+
 fn sync_now(ui: &App, player: &Player) {
     let s = player.state();
     let now = ui.global::<Now>();
@@ -234,6 +239,7 @@ fn sync_now(ui: &App, player: &Player) {
     now.set_playing(s.playing);
     now.set_loading(s.loading);
     now.set_has_track(s.track.is_some());
+    now.set_spoken(s.track.as_ref().is_some_and(is_spoken));
     // Новый трек начал грузиться, запрос волны упал, трек уже сменился или
     // ожидание затянулось — индикатор больше не нужен.
     if now.get_wave_starting() {
@@ -305,6 +311,14 @@ fn sync_now(ui: &App, player: &Player) {
         Some(track) => {
             now.set_title(track.title.clone().into());
             now.set_artists(track.artists.clone().into());
+            now.set_artist_id(
+                track
+                    .artist_list
+                    .first()
+                    .map(|a| a.id.clone())
+                    .unwrap_or_default()
+                    .into(),
+            );
             let changed = COVER_TRACK.with(|id| {
                 let mut id = id.borrow_mut();
                 if *id == track.id {
@@ -383,6 +397,7 @@ fn sync_now(ui: &App, player: &Player) {
             if had {
                 now.set_title("Ничего не играет".into());
                 now.set_artists("".into());
+                now.set_artist_id("".into());
                 now.set_cover(Image::default());
             }
             if had_big {
@@ -640,6 +655,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.global::<Now>().set_quality(cfg.quality.into());
     ui.set_quality_index(cfg.quality.into());
     ui.set_crossfade_on(cfg.crossfade_secs > 0);
+    ui.set_crossfade_len(cfg.crossfade_len.clamp(1, 10) as i32);
     ui.set_wave_motion(cfg.wave_motion);
     player.send(Cmd::Crossfade(cfg.crossfade()));
     // Эквалайзер применяем до входа, как и остальные настройки звука: пресет
@@ -713,6 +729,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let s = player.state();
             if s.duration > 0.0 {
                 player.seek(value.clamp(0.0, 1.0) * s.duration);
+            }
+        });
+    }
+
+    {
+        // Перемотка выпуска подкаста или главы книги на 15/30 секунд.
+        let player = player.clone();
+        ui.global::<Now>().on_seek_by(move |delta| {
+            let s = player.state();
+            if s.duration > 0.0 {
+                player.seek((s.position + delta).clamp(0.0, s.duration));
             }
         });
     }
@@ -942,6 +969,20 @@ pub fn run() -> Result<(), slint::PlatformError> {
         });
     }
 
+    {
+        let weak = ui.as_weak();
+        ui.on_open_current_artist(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let id = ui.global::<Now>().get_artist_id().to_string();
+            if !id.is_empty() {
+                artist::open(&id);
+            }
+        });
+    }
+
+    ui.on_open_vibe(nonmusic::open_vibe);
+    ui.on_open_stash(nonmusic::open_stash);
+
     ui.on_search_submit(|text| search::submit(text.to_string()));
 
     {
@@ -1086,13 +1127,33 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let player = player.clone();
         ui.on_crossfade_changed(move |on| {
             let mut cfg = config::Config::load();
-            cfg.crossfade_secs = if on { config::CROSSFADE_SECS } else { 0 };
+            let len = cfg.crossfade_len.clamp(1, 10);
+            cfg.crossfade_secs = if on { len } else { 0 };
             cfg.save();
             player.send(Cmd::Crossfade(cfg.crossfade()));
             if let Some(ui) = weak.upgrade() {
                 ui.set_crossfade_on(on);
             }
             log(format!("настройки: кроссфейд {on}"));
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let player = player.clone();
+        ui.on_crossfade_len_changed(move |len| {
+            let len = len.clamp(1, 10);
+            let mut cfg = config::Config::load();
+            cfg.crossfade_len = len as u32;
+            if cfg.crossfade_secs > 0 {
+                cfg.crossfade_secs = len as u32;
+            }
+            cfg.save();
+            player.send(Cmd::Crossfade(cfg.crossfade()));
+            if let Some(ui) = weak.upgrade() {
+                ui.set_crossfade_len(len);
+            }
+            log(format!("настройки: длина кроссфейда {len} с"));
         });
     }
 
