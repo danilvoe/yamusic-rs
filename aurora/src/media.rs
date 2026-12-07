@@ -1,6 +1,6 @@
 //! Системная интеграция плеера на Авроре.
 //!
-//! * MPRIS — общий `src/mpris.rs` на сессионной шине: кнопки в шторке и на
+//! * MPRIS — общий `src/platform/mpris.rs` на сессионной шине: кнопки в шторке и на
 //!   экране блокировки, метаданные текущего трека.
 //! * `libaudioresource` — пауза, когда система забирает звук (звонок).
 //! * `libkeepalive-glib` — экран не гаснет, пока играет музыка.
@@ -76,6 +76,8 @@ fn command(player: &Player, event: Event) {
             player.seek(state.position + delta);
         }
         Event::Volume(volume) => player.send(Cmd::Volume(volume)),
+        Event::Repeat(repeat) => player.send(Cmd::Repeat(repeat)),
+        Event::Shuffle(on) => player.send(Cmd::Shuffle(on)),
         // Поднимать окно и выходить из приложения по MPRIS пока не умеем:
         // окно живёт в потоке Slint, а выход должен сохранить позицию в Ynison.
         Event::Raise | Event::Quit => {}

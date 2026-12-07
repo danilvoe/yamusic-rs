@@ -1,8 +1,8 @@
 [package]
 name = "yamusic-aurora"
-version = "1.1.11"
+version = "1.2.0"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.95"
 license = "GPL-3.0-only"
 repository = "https://github.com/danilvoe/yamusic-rs"
 publish = false
@@ -22,6 +22,9 @@ name = "yamusic-rs"
 path = "src/main.rs"
 
 [dependencies]
+# Ядро апстрима: API, плеер, звук, кэш и настройки без UI. Подключается
+# path-зависимостью, а не копированием файлов через #[path].
+yamusic-core = { path = "../crates/core" }
 # Официальный шаблон Авроры использует Skia + glutin: программный рендерер
 # не выводит первый кадр под splash лончера на wl_shell.
 slint = { version = "~1.19", default-features = false, features = [

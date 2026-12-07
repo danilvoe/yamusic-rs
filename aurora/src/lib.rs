@@ -1,73 +1,19 @@
 //! Яндекс Музыка RS для ОС Аврора.
 //!
-//! Общий с десктопом и Android код берётся из `../src` через `#[path]`. Локально
-//! живут только системные вызовы Авроры (`sys`, `secret`, `output`, `media`) и
-//! мобильный UI. Десктопный `gui.rs`, трей, Discord и Windows-обновлялка сюда не
-//! попадают.
+//! Общее ядро (`yamusic-core`) подключается path-зависимостью из `../crates/core`.
+//! Локально живут только системные вызовы Авроры (`sys`, `secret`, `output`,
+//! `media`), адаптер обложек и мобильный UI. Десктопный `gui/`, трей, Discord и
+//! Windows-обновлялка сюда не попадают.
 
-#[path = "../../src/ahead.rs"]
-mod ahead;
-#[path = "../../src/api.rs"]
-#[allow(dead_code)]
-mod api;
-#[path = "../../src/assets.rs"]
-#[allow(dead_code)]
-mod assets;
-#[path = "../../src/auth.rs"]
-#[allow(dead_code)]
-mod auth;
-#[path = "../../src/client.rs"]
-#[allow(dead_code)]
-mod client;
-#[path = "../../src/config.rs"]
-#[allow(dead_code)]
-mod config;
-#[path = "../../src/decode.rs"]
-#[allow(dead_code)]
-mod decode;
-#[path = "../../src/eq.rs"]
-#[allow(dead_code)]
-mod eq;
-#[path = "../../src/fade.rs"]
-mod fade;
-#[path = "../../src/flac.rs"]
-#[allow(dead_code)]
-mod flac;
-#[path = "../../src/history.rs"]
-#[allow(dead_code)]
-mod history;
-#[path = "../../src/images.rs"]
-#[allow(dead_code)]
-mod images;
-#[path = "../../src/landing.rs"]
-#[allow(dead_code)]
-mod landing;
-#[path = "../../src/mpris.rs"]
+pub use yamusic_core::api::{self, auth, client, history, landing};
+pub use yamusic_core::audio::eq;
+pub use yamusic_core::config;
+pub use yamusic_core::data::{palette, save};
+pub use yamusic_core::fmt;
+pub use yamusic_core::player;
+
+#[path = "../../src/platform/mpris.rs"]
 mod mpris;
-#[path = "../../src/net.rs"]
-#[allow(dead_code)]
-mod net;
-#[path = "../../src/palette.rs"]
-#[allow(dead_code)]
-mod palette;
-#[path = "../../src/player.rs"]
-#[allow(dead_code)]
-// Линт новый в Rust 1.95; выражение живёт в общем коде и чинится отдельно в апстриме.
-#[allow(clippy::nonminimal_bool)]
-mod player;
-#[path = "../../src/save.rs"]
-#[allow(dead_code)]
-mod save;
-#[path = "../../src/stream.rs"]
-#[allow(dead_code)]
-mod stream;
-#[path = "../../src/tags.rs"]
-#[allow(dead_code)]
-mod tags;
-// update.rs — обновлялка Windows-сборки; на Авроре обновления идут через RPM.
-#[path = "../../src/ynison.rs"]
-#[allow(dead_code)]
-mod ynison;
 
 mod artist;
 mod about;
@@ -76,6 +22,7 @@ mod clipboard;
 mod collection;
 mod download;
 mod home;
+mod images;
 mod intents;
 mod lyrics;
 #[allow(dead_code)]
@@ -540,7 +487,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
         .name("login".into())
         .spawn(move || {
             let set = |code: String, hint: String| set_login_screen(&weak, gen, code, hint);
-            let dc = match auth::device_code() {
+            let dc = match auth::device_code(env!("APP_NAME"), sys::hostname().as_deref()) {
                 Ok(dc) => dc,
                 Err(e) => {
                     return set(
@@ -621,12 +568,21 @@ fn start_login(ui: &App, player: Player, notice: &str) {
 
 /// Запустить приложение. Возвращает ошибку платформы, если окно не создалось.
 pub fn run() -> Result<(), slint::PlatformError> {
+    sys::init();
+    sys::apply_scale_override();
+    // Ядро не знает путей платформы: задаём папки и хранилище токенов до
+    // первого Config::load и первого log(), иначе они уйдут во временный каталог.
+    config::init(
+        config::resolve_app_dir(&sys::config_base()),
+        sys::cache_base().join("yamusic-rs"),
+        config::Secrets { open: secret::open, seal: secret::seal, forget: secret::forget },
+    );
+    // cpal/ALSA на Авроре не видит PulseAudio: подставляем свой транспорт.
+    yamusic_core::audio::output::set_default_output(output::open);
     // Подробный режим включается файлом `perf` рядом с log.txt: счётчик кадров
     // Slint читает переменную окружения при первом кадре.
     perf::init();
     perf::start();
-    sys::init();
-    sys::apply_scale_override();
     log("aurora: run()");
 
     let ui = App::new()?;
@@ -1295,6 +1251,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
 
     let result = ui.run();
+    // Дать Ynison записать позицию: не дольше трёх секунд.
+    player.leave();
     log("aurora: ui.run() завершился");
     result
 }

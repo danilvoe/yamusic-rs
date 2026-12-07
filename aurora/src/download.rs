@@ -9,7 +9,7 @@
 use crate::api::{self, Api, Track};
 use crate::config::log;
 use crate::offline;
-use crate::save::save_track;
+use crate::save::{save_track, Naming};
 use crate::sys;
 use slint::ComponentHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,7 +73,8 @@ pub fn start(ui: slint::Weak<crate::App>, api: Arc<Api>, tracks: Vec<Track>) {
                     ok += 1;
                 } else {
                     set_current(Some(&t.id));
-                    match save_track(&api, &tmp, t, flac, &STOP).and_then(|file| offline::store(&file, &t.id)) {
+                    let vendor = concat!("yamusic-rs ", env!("CARGO_PKG_VERSION"));
+                    match save_track(&api, &tmp, t, Naming::Plain, flac, vendor, &STOP).and_then(|file| offline::store(&file, &t.id)) {
                         Ok(path) => {
                             log(format!("скачивание: «{}» → {}", t.title, path.display()));
                             ok += 1;

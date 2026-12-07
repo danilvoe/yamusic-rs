@@ -6,8 +6,8 @@
 //! так сборка не требует заголовков и `-dev`-симлинков, а `cargo check`/`clippy`
 //! работают на хосте без Aurora SDK.
 //!
-//! API совпадает с общим `src/output.rs`: плееру нужны `open_default`, `sink`,
-//! `sample_rate` и `broken`. Микшер остаётся rodio, меняется только транспорт.
+//! Ядро (`yamusic-core`) оставляет cpal по умолчанию и принимает платформенный
+//! транспорт: микшер остаётся rodio, меняется только способ доставки звука.
 
 use crate::config::log;
 use libloading::Library;
@@ -18,6 +18,7 @@ use std::os::raw::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use yamusic_core::audio::output::{Output, Transport};
 
 /// `pa_stream_direction_t`: playback.
 const PA_STREAM_PLAYBACK: c_int = 1;
@@ -72,7 +73,8 @@ impl Pulse {
     }
 }
 
-pub struct Output {
+/// Транспорт PulseAudio для общего плеера.
+struct PulseTransport {
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
@@ -80,61 +82,66 @@ pub struct Output {
     worker: Option<JoinHandle<()>>,
 }
 
-/// Открыть выход по умолчанию. Общий `player.rs` зовёт именно эту функцию.
-pub fn open_default() -> Result<Output, rodio::StreamError> {
-    Output::open()
-}
-
-impl Output {
-    /// Открыть поток на сервере PulseAudio по умолчанию.
-    pub fn open() -> Result<Output, rodio::StreamError> {
-        let pulse = match Pulse::load() {
-            Ok(pulse) => pulse,
-            Err(e) => {
-                log(format!("аудиовыход: libpulse-simple: {e}"));
-                return Err(rodio::StreamError::NoDevice);
-            }
-        };
-        let (mixer, out) = dynamic_mixer::mixer::<f32>(CHANNELS, SAMPLE_RATE);
-        let broken = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        let worker = {
-            let (broken, stop) = (broken.clone(), stop.clone());
-            thread::Builder::new()
-                .name("pulse".into())
-                .spawn(move || run(pulse, out, broken, stop))
-                .map_err(|e| {
-                    log(format!("аудиовыход: поток PulseAudio: {e}"));
-                    rodio::StreamError::NoDevice
-                })?
-        };
-        Ok(Output { mixer, sample_rate: SAMPLE_RATE, broken, stop, worker: Some(worker) })
-    }
-
-    pub fn sample_rate(&self) -> u32 {
+impl Transport for PulseTransport {
+    fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
-    /// Новый Sink на этом выходе.
-    pub fn sink(&self) -> Sink {
+    fn sink(&self) -> Sink {
         let (sink, queue) = Sink::new_idle();
         self.mixer.add(queue);
         sink
     }
 
-    /// Поток сообщил об ошибке и больше не надёжен.
-    pub fn broken(&self) -> bool {
+    fn broken(&self) -> bool {
         self.broken.load(Ordering::Relaxed)
     }
 }
 
-impl Drop for Output {
+impl Drop for PulseTransport {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
+}
+
+/// Открыть выход по умолчанию. Вызывается из `tone.rs` и при регистрации
+/// платформенного транспорта в `run()`.
+pub fn open_default() -> Result<Output, rodio::StreamError> {
+    open()
+}
+
+/// Открыть поток на сервере PulseAudio по умолчанию.
+pub fn open() -> Result<Output, rodio::StreamError> {
+    let pulse = match Pulse::load() {
+        Ok(pulse) => pulse,
+        Err(e) => {
+            log(format!("аудиовыход: libpulse-simple: {e}"));
+            return Err(rodio::StreamError::NoDevice);
+        }
+    };
+    let (mixer, out) = dynamic_mixer::mixer::<f32>(CHANNELS, SAMPLE_RATE);
+    let broken = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (broken, stop) = (broken.clone(), stop.clone());
+        thread::Builder::new()
+            .name("pulse".into())
+            .spawn(move || run(pulse, out, broken, stop))
+            .map_err(|e| {
+                log(format!("аудиовыход: поток PulseAudio: {e}"));
+                rodio::StreamError::NoDevice
+            })?
+    };
+    Ok(Output::from_transport(Box::new(PulseTransport {
+        mixer,
+        sample_rate: SAMPLE_RATE,
+        broken,
+        stop,
+        worker: Some(worker),
+    })))
 }
 
 /// Писать микшер в PulseAudio, пока выход не закроют или поток не сломается.
@@ -185,7 +192,7 @@ fn run(pulse: Pulse, mut mixer: DynamicMixer<f32>, broken: Arc<AtomicBool>, stop
 #[cfg(test)]
 #[test]
 fn sample_spec_layout_matches_libpulse() {
-    // pa_sample_spec: int format; uint32_t rate; uint8_t channels.
+    // pa_sample_spec: int format; uint32_t rate; u8 channels.
     assert_eq!(std::mem::size_of::<SampleSpec>(), 12);
     assert_eq!(std::mem::align_of::<SampleSpec>(), 4);
 }

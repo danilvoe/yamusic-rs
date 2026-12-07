@@ -7,7 +7,8 @@
 //! Поздние ответы отбрасываются по номеру запроса, выход из аккаунта закрывает
 //! панель и отменяет загрузку.
 
-use crate::api::{Api, WaveSettingGroup, WaveSettingOption};
+use crate::api::types::WaveSettingOption;
+use crate::api::{Api, WaveSettingGroup};
 use crate::config::log;
 use crate::images::Images;
 use crate::player::{Cmd, Player, Source, Status};

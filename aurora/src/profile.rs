@@ -397,7 +397,7 @@ fn plus_info(api: &Api, has_plus: bool) -> (String, String) {
 fn ru_date(s: &str) -> Option<String> {
     let date = chrono::NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()?;
     use chrono::Datelike as _;
-    let month = crate::landing::MONTHS.get(date.month0() as usize)?;
+    let month = crate::fmt::MONTHS.get(date.month0() as usize)?;
     Some(format!("{} {month} {}", date.day(), date.year()))
 }
 
@@ -451,7 +451,7 @@ fn show(ui: &App, images: &Images, seq: u64, data: Data) {
             heading: false,
             title: pl.title.clone().into(),
             subtitle: if pl.track_count > 0 {
-                crate::net::tracks_word(pl.track_count).into()
+                crate::fmt::tracks_word(pl.track_count).into()
             } else {
                 "Плейлист".into()
             },

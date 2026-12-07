@@ -267,9 +267,9 @@ fn build_playlists(seq: u64) -> Option<(slint::Weak<App>, Rc<VecModel<PlaylistRo
             .map(|(p, has)| PlaylistRow {
                 title: p.title.as_str().into(),
                 subtitle: if *has {
-                    format!("Уже добавлен · {}", crate::net::tracks_word(p.track_count)).into()
+                    format!("Уже добавлен · {}", crate::fmt::tracks_word(p.track_count)).into()
                 } else {
-                    crate::net::tracks_word(p.track_count).into()
+                    crate::fmt::tracks_word(p.track_count).into()
                 },
                 cover: Image::default(),
                 has: *has,

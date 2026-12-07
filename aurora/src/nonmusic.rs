@@ -5,7 +5,7 @@
 //! потоке, ответ применяется на UI-потоке и только если экран всё ещё тот же.
 //! Строки переиспользуют `HomeRow`: заголовок блока или карточка/трек.
 
-use crate::api::{self, Album, Api, Track};
+use crate::api::{self, Api, Track};
 use crate::config::log;
 use crate::images::Images;
 use crate::landing::{self, BlockDef, LCard};
@@ -438,30 +438,16 @@ fn liked_section(api: &Api, uid: &str, shelf: Shelf) -> Option<Section> {
     if uid.is_empty() {
         return None;
     }
-    let ids = match api.liked_album_ids(&uid) {
-        Ok(ids) => ids,
+    // Ванильный `Api::liked_nonmusic` уже отдаёт карточки лайкнутых книг и
+    // подкастов: разбирать сырой ответ и вызывать внутренний `parse_album` не нужно.
+    let cards = match api.liked_nonmusic(&uid) {
+        Ok(cards) => cards,
         Err(e) => {
             log(format!("книги и подкасты: любимые альбомы: {e}"));
             return None;
         }
     };
-    if ids.is_empty() {
-        return None;
-    }
-    let mut albums = Vec::new();
-    for chunk in ids.chunks(100) {
-        let v = match api.get_raw(&format!("/albums?album-ids={}", chunk.join(","))) {
-            Ok(v) => v,
-            Err(e) => {
-                log(format!("книги и подкасты: данные любимых альбомов: {e}"));
-                return None;
-            }
-        };
-        if let Some(items) = v.as_array() {
-            albums.extend(items.iter().filter_map(crate::api::parse_album));
-        }
-    }
-    let cards = liked_cards(albums, shelf);
+    let cards = liked_cards(cards, shelf);
     if cards.is_empty() {
         return None;
     }
@@ -469,23 +455,17 @@ fn liked_section(api: &Api, uid: &str, shelf: Shelf) -> Option<Section> {
 }
 
 /// Оставить только аудиокниги, только подкасты или и то и другое для «Моей
-/// полки», затем превратить альбомы в карточки.
-fn liked_cards(albums: Vec<Album>, shelf: Shelf) -> Vec<LCard> {
+/// полки», затем превратить серверные карточки в карточки ленты.
+fn liked_cards(cards: Vec<api::Card>, shelf: Shelf) -> Vec<LCard> {
     let kinds: &[&str] = match shelf {
         Shelf::Books => &["audiobook"],
         Shelf::Podcasts => &["podcast"],
         Shelf::Liked => &["audiobook", "podcast"],
     };
-    albums
+    cards
         .into_iter()
-        .filter(|a| kinds.contains(&a.kind.as_str()))
-        .map(|a| LCard {
-            title: a.title,
-            subtitle: a.artists,
-            covers: a.cover.into_iter().collect(),
-            target: format!("album:{}", a.id),
-            ..Default::default()
-        })
+        .filter(|c| kinds.contains(&c.kind.as_str()))
+        .map(lcard)
         .collect()
 }
 
@@ -766,23 +746,15 @@ fn show_error(ui: &App, message: String) {
 #[cfg(test)]
 mod tests {
     use super::{block_title, build_feed, is_bookshelf_url, lcard, liked_cards, web_page, Action, Section, Shelf};
-    use crate::api::Album;
+    use crate::api;
     use crate::landing::{BlockDef, LCard};
 
-    fn album(id: &str, title: &str, kind: &str) -> Album {
-        Album {
-            id: id.into(),
+    fn card(id: &str, title: &str, kind: &str) -> api::Card {
+        api::Card {
             title: title.into(),
-            artists: String::new(),
-            year: None,
             kind: kind.into(),
-            cover: None,
-            likes: 0,
-            label: String::new(),
-            label_id: None,
-            artist_cover: None,
-            artist_list: Vec::new(),
-            about: None,
+            target: format!("album:{id}"),
+            ..Default::default()
         }
     }
 
@@ -840,22 +812,22 @@ mod tests {
 
     #[test]
     fn liked_cards_keep_only_the_shelf_kind() {
-        let albums = vec![
-            album("1", "Книга", "audiobook"),
-            album("2", "Подкаст", "podcast"),
-            album("3", "Музыка", ""),
+        let cards = vec![
+            card("1", "Книга", "audiobook"),
+            card("2", "Подкаст", "podcast"),
+            card("3", "Музыка", ""),
         ];
-        let books = liked_cards(albums.clone(), Shelf::Books);
+        let books = liked_cards(cards.clone(), Shelf::Books);
         assert_eq!(books.len(), 1);
         assert_eq!(books[0].title, "Книга");
         assert_eq!(books[0].target, "album:1");
 
-        let podcasts = liked_cards(albums.clone(), Shelf::Podcasts);
+        let podcasts = liked_cards(cards.clone(), Shelf::Podcasts);
         assert_eq!(podcasts.len(), 1);
         assert_eq!(podcasts[0].title, "Подкаст");
         assert_eq!(podcasts[0].target, "album:2");
 
-        let shelf = liked_cards(albums, Shelf::Liked);
+        let shelf = liked_cards(cards, Shelf::Liked);
         assert_eq!(shelf.len(), 2);
         assert_eq!(shelf[0].target, "album:1");
         assert_eq!(shelf[1].target, "album:2");
@@ -873,6 +845,7 @@ mod tests {
             explicit: true,
             target: "album:1".into(),
             kind: "audiobook".into(),
+            ..Default::default()
         });
         assert_eq!(card.title, "Книга");
         assert_eq!(card.subtitle, "Автор");
