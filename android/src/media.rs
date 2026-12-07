@@ -1,7 +1,7 @@
 //! Плеер в шторке уведомлений и на экране блокировки. Саму шторку ведёт MediaService.java.
 
-use crate::config::log;
-use crate::player::{Cmd, Player};
+use yamusic_core::config::log;
+use yamusic_core::player::{Cmd, Player};
 use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, NativeMethod};

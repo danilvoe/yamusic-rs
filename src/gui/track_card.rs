@@ -1,7 +1,16 @@
 //! Карточка трека справа, как у оригинала по клику на название трека в альбоме (#189):
 //! шапка сразу, текст и похожие треки — когда придут.
 
-use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use yamusic_core::api::{target, Track};
+use yamusic_core::data::net_store::{Data, ListData};
+use yamusic_core::fmt::tracks_word;
+use yamusic_core::player::ListKind;
+
+use super::{with_ctx, App, Ctx, Page};
 
 thread_local! {
     /// Трек в карточке и похожие на него: по ним работают кнопки и строки.
@@ -33,7 +42,7 @@ impl Ctx {
             let size = self.size_for(56.0);
             let weak = self.ui.clone();
             let id = t.id.clone();
-            self.images.get(&crate::api::pic(&uri, size), size, move |img| {
+            self.images.get(&yamusic_core::api::pic(&uri, size), size, move |img| {
                 if TC.with(|c| c.borrow().0.as_ref().is_some_and(|t| t.id == id)) {
                     if let Some(ui) = weak.upgrade() {
                         ui.global::<App>().set_track_card_album_cover(img.clone());
@@ -107,7 +116,7 @@ impl Ctx {
             "album" => {
                 if let Some(id) = &t.album_id {
                     self.ui().global::<App>().set_track_card_open(false);
-                    self.navigate(Page::List, Some(format!("album:{id}")), true);
+                    self.navigate(Page::List, Some(target::album(id)), true);
                 }
             }
             _ => {}

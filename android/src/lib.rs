@@ -1,69 +1,7 @@
-//! Яндекс Музыка RS для Android. Общий с десктопом код (API, вход, плеер волны) берётся
-//! из ../src, здесь только окно, системные вызовы и фон «Моей волны».
-
-#[path = "../../src/ahead.rs"]
-mod ahead;
-#[path = "../../src/api.rs"]
-#[allow(dead_code)]
-mod api;
-#[path = "../../src/assets.rs"]
-#[allow(dead_code)]
-mod assets;
-#[path = "../../src/auth.rs"]
-#[allow(dead_code)]
-mod auth;
-#[path = "../../src/client.rs"]
-#[allow(dead_code)]
-mod client;
-#[path = "../../src/config.rs"]
-#[allow(dead_code)]
-mod config;
-#[path = "../../src/decode.rs"]
-mod decode;
-#[path = "../../src/eq.rs"]
-#[allow(dead_code)]
-mod eq;
-#[path = "../../src/fade.rs"]
-mod fade;
-#[path = "../../src/flac.rs"]
-#[allow(dead_code)]
-mod flac;
-#[path = "../../src/history.rs"]
-#[allow(dead_code)]
-mod history;
-#[path = "../../src/images.rs"]
-#[allow(dead_code)]
-mod images;
-#[path = "../../src/landing.rs"]
-#[allow(dead_code)]
-mod landing;
-#[path = "../../src/net.rs"]
-#[allow(dead_code)]
-mod net;
-#[path = "../../src/output.rs"]
-mod output;
-#[path = "../../src/palette.rs"]
-mod palette;
-#[path = "../../src/player.rs"]
-#[allow(dead_code)]
-mod player;
-#[path = "../../src/save.rs"]
-#[allow(dead_code)]
-mod save;
-#[path = "../../src/secret.rs"]
-mod secret;
-#[path = "../../src/stream.rs"]
-mod stream;
-#[path = "../../src/tags.rs"]
-#[allow(dead_code)]
-mod tags;
-#[path = "../../src/update.rs"]
-#[allow(dead_code)]
-mod update;
-#[path = "../../src/ynison.rs"]
-mod ynison;
+//! Яндекс Музыка RS для Android: окно, системные вызовы и фон «Моей волны» поверх `yamusic-core`.
 
 mod blob;
+mod covers;
 mod download;
 mod home;
 mod media;
@@ -76,15 +14,16 @@ mod sys;
 mod vector;
 mod wave_gl;
 
-use api::{Api, Track};
-use config::{log, Config};
-use images::Images;
-use player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
+use covers::Images;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use yamusic_core::api::{self, auth, Api, Track};
+use yamusic_core::config::{self, log, Config, Secrets};
+use yamusic_core::data::assets;
+use yamusic_core::player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
 
 slint::include_modules!();
 
@@ -109,8 +48,7 @@ pub fn toast(text: impl Into<String>) {
 }
 
 thread_local! {
-    // Бюджет обложек как у «Лёгкого» режима десктопа: экран телефона меньше.
-    static IMAGES: Images = Images::new(true);
+    static IMAGES: Images = Images::new();
 }
 
 /// Таймер сна: пауза в назначенное время или когда доиграет трек `after_track`.
@@ -128,6 +66,7 @@ fn android_main(app: slint::android::AndroidApp) {
         std::process::exit(0);
     }
     sys::init(&app);
+    config::init(config::resolve_app_dir(&sys::config_base()), sys::cache_base().join("yamusic-rs"), Secrets::noop());
     if let Err(e) = slint::android::init_with_event_listener(app, on_lifecycle) {
         log(format!("slint: {e}"));
         return;
@@ -166,7 +105,7 @@ fn run() -> Result<(), slint::PlatformError> {
             set_icons(&ui, load_icons(|name| {
                 apk.icon(name).and_then(|svg| slint::Image::load_from_svg_data(svg.as_bytes()).ok()).or_else(|| {
                     log(format!("иконки {name} нет в оригинале, берём с music.yandex.ru"));
-                    let sprite = sprite.get_or_insert_with(|| crate::assets::Sprite::load(&mut crate::assets::Source::open()));
+                    let sprite = sprite.get_or_insert_with(|| assets::Sprite::load(&mut assets::Source::open()));
                     web_icon(sprite.as_ref()?, name)
                 })
             }));
@@ -258,6 +197,7 @@ fn run() -> Result<(), slint::PlatformError> {
         }
     };
     ui.on_refresh(refresh.clone());
+    ui.on_light_bars_changed(sys::set_light_bars);
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), refresh);
 
@@ -274,7 +214,7 @@ fn logged_in(ui: &App, token: &str, player: &Player) {
     let a = api.clone();
     ui.global::<Now>().on_download(move || {
         if let Some(t) = p.state().track {
-            download::start(a.clone(), "", vec![t]);
+            download::start(a.clone(), std::path::Path::new(""), yamusic_core::data::save::Naming::Plain, vec![t]);
         }
     });
     profile::start(ui, api);
@@ -575,7 +515,7 @@ fn start_login(ui: &App, player: Player) {
                 }
             });
         };
-        let code = match auth::device_code() {
+        let code = match auth::device_code(env!("APP_NAME"), sys::hostname().as_deref()) {
             Ok(c) => c,
             Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
         };
@@ -615,18 +555,31 @@ fn set_icons(ui: &App, icons: Icons) {
 
 /// Те же файлы, что берёт десктоп без оригинала. Шрифта YS Display в веб-версии нет.
 fn load_web_assets(ui: &App) {
-    let mut src = crate::assets::Source::open();
-    crate::assets::register_fonts(&mut src);
+    let mut src = assets::Source::open();
+    register_web_fonts(&mut src);
     ui.global::<T>().set_display_font("YS Text".into());
-    let Some(sprite) = crate::assets::Sprite::load(&mut src) else {
+    let Some(sprite) = assets::Sprite::load(&mut src) else {
         log("спрайт иконок music.yandex.ru не скачался");
         return;
     };
     set_icons(ui, load_icons(|name| web_icon(&sprite, name)));
 }
 
+/// Зарегистрировать шрифты YS Text из веб-кэша в fontique.
+fn register_web_fonts(src: &mut assets::Source) {
+    use slint::fontique_012::fontique;
+    let mut collection = slint::fontique_012::shared_collection();
+    for name in assets::FONTS {
+        let Some(sfnt) = src.read(&format!("app/fonts/{name}.woff")).and_then(|w| assets::woff_to_sfnt(&w)) else {
+            log(format!("шрифт {name} не найден"));
+            continue;
+        };
+        collection.register_fonts(fontique::Blob::new(Arc::new(sfnt)), None);
+    }
+}
+
 /// Иконка по имени из оригинала: своя или из спрайта веб-версии.
-fn web_icon(sprite: &crate::assets::Sprite, name: &str) -> Option<slint::Image> {
+fn web_icon(sprite: &assets::Sprite, name: &str) -> Option<slint::Image> {
     if let Some((_, svg)) = OWN_ICONS.iter().find(|(android, _)| *android == name) {
         return slint::Image::load_from_svg_data(svg.as_bytes()).ok();
     }
@@ -636,7 +589,8 @@ fn web_icon(sprite: &crate::assets::Sprite, name: &str) -> Option<slint::Image> 
         ("--ym-logo-text-color", "#fff"),
         ("currentColor", "#fff"),
     ]);
-    Some(sprite.image(id, &vars))
+    let svg = sprite.svg(id, &vars)?;
+    slint::Image::load_from_svg_data(svg.as_bytes()).ok()
 }
 
 /// Иконки, для которых в спрайте веб-версии нет похожих.

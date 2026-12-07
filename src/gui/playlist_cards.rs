@@ -1,6 +1,13 @@
 //! Действия с карточки плейлиста, альбома, подкаста или книги без перехода на страницу.
 
-use super::*;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use slint::{ComponentHandle, SharedString};
+use yamusic_core::api::target;
+use yamusic_core::config::log;
+
+use super::{pages, with_ctx, App, CTX, Ctx, Icons, Page, PlaylistCardAction, PlaylistCardState};
 
 fn playlist_parts(target: &str) -> Option<(&str, &str)> {
     let (owner, kind) = target.strip_prefix("playlist:")?.split_once(':')?;
@@ -54,15 +61,15 @@ impl Ctx {
         // (модуль 95756), на карточке — при `trailer.available`, а у них он false.
         if let Some((id, _)) = album_parts(target) {
             return PlaylistCardState {
-                pinned: st.pins.iter().any(|p| p.target.strip_prefix("album:") == Some(id)),
-                liked: st.liked_albums.contains(id),
+                pinned: st.collection.pins.iter().any(|p| p.target.strip_prefix("album:") == Some(id)),
+                liked: st.collection.liked_albums.contains(id),
                 can_like: !st.uid.is_empty(),
                 trailer: false,
             };
         }
         PlaylistCardState {
-            pinned: st.pins.iter().any(|p| p.target == target),
-            liked: st.liked_playlists.contains(target),
+            pinned: st.collection.pins.iter().any(|p| p.target == target),
+            liked: st.collection.liked_playlists.contains(target),
             can_like: !st.uid.is_empty() && playlist_parts(target).is_some_and(|(owner, _)| owner != st.uid),
             trailer: true,
         }
@@ -70,14 +77,14 @@ impl Ctx {
 
     fn playlist_card_action(self: &Rc<Self>, action: PlaylistCardAction, target: &str, title: &str, x: f32, y: f32) {
         if let Some((id, kind)) = album_parts(target) {
-            let album = format!("album:{id}");
+            let album = target::album(id);
             match action {
-                PlaylistCardAction::Play => self.play_target(&album, title),
+                PlaylistCardAction::Play => self.play_target(&album, title, None),
                 PlaylistCardAction::Pin => self.toggle_pin(album),
                 PlaylistCardAction::Like => {
                     if self.playlist_card_state(target).can_like {
-                        let cover = self.st.borrow().cards.values().flatten().find(|c| c.target == album).and_then(|c| c.covers.first().cloned());
-                        let cover = cover.or_else(|| landing_ui::card_cover(&album));
+                        let cover = self.st.borrow().browse.cards.values().flatten().find(|c| c.target == album).and_then(|c| c.covers.first().cloned());
+                        let cover = cover.or_else(|| pages::landing::card_cover(&album));
                         self.toggle_album_like(id, kind, title, cover.as_deref());
                     }
                 }
@@ -91,7 +98,7 @@ impl Ctx {
         }
         let Some((owner, kind)) = playlist_parts(target) else { return };
         match action {
-            PlaylistCardAction::Play => self.play_target(target, title),
+            PlaylistCardAction::Play => self.play_target(target, title, None),
             PlaylistCardAction::Pin => self.toggle_pin(target.to_string()),
             PlaylistCardAction::Like => {
                 if self.playlist_card_state(target).can_like {
@@ -124,7 +131,7 @@ impl Ctx {
         if state.trailer {
             entries.push(self.menu_entry("playlist-card-trailer", "Трейлер", icons.get_m_trailer(), false));
         }
-        self.st.borrow_mut().playlist_card_menu = Some((target.to_string(), title.to_string()));
+        self.st.borrow_mut().collection.playlist_card_menu = Some((target.to_string(), title.to_string()));
         self.show_menu(entries, x, y, true);
     }
 
@@ -135,7 +142,7 @@ impl Ctx {
             "trailer" => PlaylistCardAction::Trailer,
             _ => return,
         };
-        let selected = self.st.borrow_mut().playlist_card_menu.take();
+        let selected = self.st.borrow_mut().collection.playlist_card_menu.take();
         if let Some((target, title)) = selected {
             self.playlist_card_action(action, &target, &title, 0.0, 0.0);
         }
@@ -145,15 +152,18 @@ impl Ctx {
         {
             let mut st = self.st.borrow_mut();
             if liked {
-                st.liked_playlists.insert(target.to_string());
+                st.collection.liked_playlists.insert(target.to_string());
             } else {
-                st.liked_playlists.remove(target);
+                st.collection.liked_playlists.remove(target);
             }
         }
         let ui = self.ui();
         let app = ui.global::<App>();
         if app.get_page() == Page::List && self.list_target().as_deref() == Some(target) {
             app.set_list_liked(liked);
+        }
+        if app.get_page() == Page::Chart && self.chart_target().as_deref() == Some(target) {
+            app.set_chart_liked(liked);
         }
         self.update_playlist_cards();
     }
@@ -165,11 +175,11 @@ impl Ctx {
         let (net, was_liked) = {
             let mut st = self.st.borrow_mut();
             let Some(net) = st.net.clone() else { return };
-            if st.pending_playlist_likes.contains_key(target) {
+            if st.collection.pending_playlist_likes.contains_key(target) {
                 return;
             }
-            st.pending_playlist_likes.insert(target.to_string(), request.clone());
-            (net, st.liked_playlists.contains(target))
+            st.collection.pending_playlist_likes.insert(target.to_string(), request.clone());
+            (net, st.collection.liked_playlists.contains(target))
         };
         self.set_playlist_liked(target, !was_liked);
         let (target, title) = (target.to_string(), title.to_string());
@@ -178,10 +188,10 @@ impl Ctx {
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                 {
                     let mut st = c.st.borrow_mut();
-                    if !st.pending_playlist_likes.get(&target).is_some_and(|pending| Arc::ptr_eq(pending, &request)) {
+                    if !st.collection.pending_playlist_likes.get(&target).is_some_and(|pending| Arc::ptr_eq(pending, &request)) {
                         return;
                     }
-                    st.pending_playlist_likes.remove(&target);
+                    st.collection.pending_playlist_likes.remove(&target);
                 }
                 match result {
                     Ok(()) => {
@@ -201,9 +211,9 @@ impl Ctx {
         {
             let mut st = self.st.borrow_mut();
             if liked {
-                st.liked_albums.insert(id.to_string());
+                st.collection.liked_albums.insert(id.to_string());
             } else {
-                st.liked_albums.remove(id);
+                st.collection.liked_albums.remove(id);
             }
         }
         let ui = self.ui();
@@ -219,7 +229,7 @@ impl Ctx {
     /// `error-messages.error-during-action` (модуль 92966).
     pub(super) fn toggle_album_like(self: &Rc<Self>, id: &str, kind: &str, title: &str, cover: Option<&str>) {
         let Some(net) = self.st.borrow().net.clone() else { return };
-        let liked = !self.st.borrow().liked_albums.contains(id);
+        let liked = !self.st.borrow().collection.liked_albums.contains(id);
         self.set_album_liked(id, liked);
         let (id, kind, title, cover) = (id.to_string(), kind.to_string(), title.to_string(), cover.map(String::from));
         std::thread::spawn(move || {

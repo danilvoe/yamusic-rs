@@ -1,7 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey } from "widgets.slint";
+import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey, Label } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
 
@@ -110,7 +110,7 @@ export component PlayerBar inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 4px;
-                    title := Text {
+                    title := Label {
                         text: App.title;
                         overflow: elide;
                         horizontal-stretch: 0;
@@ -118,19 +118,16 @@ export component PlayerBar inherits Rectangle {
                         font-size: Theme.font-size-label-m;
                         font-weight: 500;
                         color: #ffffff;
-            if title-ta.has-hover: Rectangle {
+                        clicked => { App.open-current-album(); }
+            if title.has-hover: Rectangle {
                 x: 0;
                 y: (parent.height + parent.font-size) / 2 + 1px;
                 width: min(parent.width, parent.preferred-width);
                 height: 1px;
                 background: parent.color;
             }
-                        title-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { App.open-current-album(); }
-                        }
                     }
-                    if App.track-version != "": Text {
+                    if App.track-version != "": Label {
                         text: App.track-version;
                         overflow: elide;
                         horizontal-stretch: 0;
@@ -170,16 +167,17 @@ export component PlayerBar inherits Rectangle {
             }
 
             BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: App.disliked ? Icons.disliked : Icons.dislike; tip: T.t("Не нравится"); enabled: on; clicked => { App.dislike(); } }
-            TransportButton { x: c - 128px; y: 24px; icon: Icons.shuffle; tip: T.t("Перемешать"); enabled: on && !App.is-wave; active: App.shuffle; ink-hover: self.ink; clicked => { App.toggle-shuffle(); } }
+            TransportButton { x: c - 128px; y: 24px; icon: Icons.shuffle; tip: T.t("Перемешать"); enabled: on && !App.is-wave && !App.nonmusic; active: App.shuffle; ink-hover: self.ink; clicked => { App.toggle-shuffle(); } }
             TransportButton { x: c - 80px; y: 18px; width: 44px; height: 44px; icon: Icons.prev-small; icon-size: 20px; tip: T.t("Предыдущая песня"); enabled: on && App.can-prev; clicked => { App.prev(); } }
             BarPlayButton { x: c - 32px; y: 20px; }
             TransportButton { x: c + 12px; y: 18px; width: 44px; height: 44px; icon: Icons.next-small; icon-size: 20px; tip: T.t("Следующая песня"); enabled: on; clicked => { App.next(); } }
-            TransportButton { x: c + 72px; y: 24px; icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat; tip: App.repeat == 2 ? T.t("Повтор трека") : T.t("Повтор"); enabled: on; active: App.repeat > 0; ink-hover: self.ink; clicked => { App.cycle-repeat(); } }
+            TransportButton { x: c + 72px; y: 24px; icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat; tip: App.repeat == 2 ? T.t("Повтор трека") : T.t("Повтор"); enabled: on && !App.nonmusic; active: App.repeat > 0; ink-hover: self.ink; clicked => { App.cycle-repeat(); } }
             BarButton { x: c + 120px; y: 18px; width: 44px; height: 44px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); animate-like: true; enabled: on; clicked => { App.like(); } }
 
             // По высоте кнопок справа (y 24, 32 px), чтобы надпись стояла на их середине.
-            if on && App.track-format != "": Text {
+            if on && App.track-format != "": Label {
                 x: parent.width - 201px - self.width;
+                visible: self.x >= c + 172px;
                 y: 24px;
                 height: 32px;
                 text: App.track-format;
@@ -246,7 +244,7 @@ export component PlayerBar inherits Rectangle {
         height: 24px;
         border-radius: 12px;
         background: #000000b3;
-        time := Text {
+        time := Label {
             text: App.format-time(at * App.duration) + " / " + App.format-time(App.duration);
             font-size: Theme.font-size-label-xs;
             font-weight: 500;

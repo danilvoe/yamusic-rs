@@ -1,7 +1,7 @@
 //! То, что на Android даёт система: папки приложения, модель телефона, браузер и путь
 //! к установленным приложениям. Всё, кроме папок, идёт через JNI.
 
-use jni::objects::{JObject, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::JNIEnv;
 use slint::android::AndroidApp;
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ pub fn hostname() -> Option<String> {
 
 /// Открыть адрес в браузере.
 pub fn open_url(url: &str) {
-    let Some(url) = crate::client::browser_url(url) else { return };
+    let Some(url) = yamusic_core::api::client::browser_url(url) else { return };
     let ok = with_env(|env, activity| {
         let text = env.new_string(&url)?;
         let uri = env
@@ -56,7 +56,7 @@ pub fn open_url(url: &str) {
         Ok(())
     });
     if ok.is_none() {
-        crate::config::log(format!("не удалось открыть {url}"));
+        yamusic_core::config::log(format!("не удалось открыть {url}"));
     }
 }
 
@@ -87,7 +87,7 @@ pub fn share(text: &str) {
         Ok(())
     });
     if ok.is_none() {
-        crate::config::log("не удалось открыть «Поделиться»");
+        yamusic_core::config::log("не удалось открыть «Поделиться»");
     }
 }
 
@@ -171,6 +171,17 @@ pub fn night_mode() -> bool {
         Ok(env.get_field(&conf, "uiMode", "I")?.i()? & 0x30 == 0x20)
     })
     .unwrap_or(false)
+}
+
+/// Тёмные значки статус-бара и навигации над светлым экраном (#254).
+pub fn set_light_bars(light: bool) {
+    with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.spolzermod.yamusicrs.SystemBars")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(JClass::from(class), "setLight", "(Landroid/app/Activity;Z)V", &[JValue::Object(activity), JValue::Bool(light.into())])?;
+        Ok(())
+    });
 }
 
 /// Высота статус-бара в dp.

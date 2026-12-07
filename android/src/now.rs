@@ -1,15 +1,15 @@
 //! Что играет: картинки трека, текст песни, исполнители, похожие треки и плейлисты для плеера.
 //! Качается в фоне при смене трека, состояние живёт в UI-потоке.
 
-use crate::api::{self, Api, Playlist, SyncLine, Track};
-use crate::config::log;
-use crate::images::Images;
+use crate::covers::Images;
 use crate::{App, ArtistCard, Now, Row};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use yamusic_core::api::{self, Api, Playlist, SyncLine, Track};
+use yamusic_core::config::log;
 
 struct State {
     ui: slint::Weak<App>,
