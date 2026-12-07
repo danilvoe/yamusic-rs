@@ -85,10 +85,20 @@ pub fn has(id: &str) -> bool {
 
 /// Относительный путь файла в кэше: «Исполнитель/Альбом/NN - Исполнитель - Название.ext».
 pub fn relative(t: &crate::api::Track, ext: &str) -> PathBuf {
-    let artist = if t.artists.trim().is_empty() { "Неизвестный исполнитель" } else { t.artists.as_str() };
+    // У выпусков подкастов `artists` пустой, а шоу лежит в `album_title`.
+    let artist = if t.artists.trim().is_empty() {
+        if t.album_title.trim().is_empty() { "Неизвестный исполнитель" } else { t.album_title.as_str() }
+    } else {
+        t.artists.as_str()
+    };
     let album = if t.album_title.trim().is_empty() { "Без альбома" } else { t.album_title.as_str() };
-    let (folder, naming) = save::list_dir(Some(artist), album);
-    folder.join(format!("{}.{ext}", save::track_file_stem(t, naming)))
+    let name = if t.artists.trim().is_empty() { t.title.clone() } else { format!("{} - {}", t.artists, t.title) };
+    let stem = match t.position {
+        Some(n) => format!("{n:02} - {name}"),
+        None => name,
+    };
+    let (folder, _) = save::list_dir(Some(artist), album);
+    folder.join(format!("{}.{ext}", save::file_name_max(&stem, 120)))
 }
 
 /// Переложить готовый файл в кэш по относительному пути `relative`.

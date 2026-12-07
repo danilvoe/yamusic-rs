@@ -1393,6 +1393,8 @@ component SettingsSlider inherits Rectangle {
     height: 64px;
     border-radius: 14px;
     background: Theme.card2;
+    // Доля ползунка 0…1: считается от текущего значения.
+    property <float> fraction: (root.value - root.min) * 1.0 / (root.max - root.min);
 
     Text {
         x: 16px;
@@ -1405,41 +1407,36 @@ component SettingsSlider inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    slider := TouchArea {
+    Rectangle {
         x: 16px;
-        y: 38px;
-        width: parent.width - 32px;
-        height: 20px;
-        property <float> drag: clamp(self.mouse-x / self.width, 0, 1);
-        property <float> shown: self.pressed ? self.drag : (root.value - root.min) * 1.0 / (root.max - root.min);
-
-        Rectangle {
-            y: 8px;
-            width: parent.width;
-            height: 4px;
-            border-radius: 2px;
-            background: Theme.pressed;
-        }
-        Rectangle {
-            y: 8px;
-            width: parent.width * slider.shown;
-            height: 4px;
-            border-radius: 2px;
-            background: Theme.accent;
-        }
-        Rectangle {
-            x: clamp(parent.width * slider.shown - 7px, 0px, parent.width - 14px);
-            y: 3px;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            background: Theme.accent;
-        }
-
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.up {
-                root.changed(root.min + round(self.drag * (root.max - root.min)));
-            }
+        y: 46px;
+        width: root.width - 32px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.pressed;
+    }
+    Rectangle {
+        x: 16px;
+        y: 46px;
+        width: (root.width - 32px) * root.fraction;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: clamp(16px + (root.width - 32px) * root.fraction - 7px, 16px, root.width - 30px);
+        y: 41px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.accent;
+    }
+    slider := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => {
+            let f = clamp((self.mouse-x - 16px) / (self.width - 32px), 0, 1);
+            root.changed(root.min + round(f * (root.max - root.min)));
         }
     }
 }
