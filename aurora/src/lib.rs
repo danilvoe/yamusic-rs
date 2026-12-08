@@ -435,6 +435,8 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     BLOBS.with(|blobs| blobs.borrow_mut().clear());
     ui.global::<Now>().set_wave_starting(false);
     reset_wave_start();
+    ui.set_history_open(false);
+    ui.set_playlists_open(false);
     netretry::clear();
     {
         let downloads = ui.global::<Downloads>();
@@ -934,6 +936,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.on_select_tab(move |tab| {
         if let Some(ui) = weak.upgrade() {
+            ui.set_history_open(false);
+            ui.set_playlists_open(false);
             ui.set_tab(tab.clamp(0, 3));
             if ui.get_tab() == 1 {
                 collection::ensure_loaded();

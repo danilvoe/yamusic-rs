@@ -210,6 +210,7 @@ pub fn open_playlist(index: i32) {
     let Some((uid, kind, title)) = pick else { return };
     let ui = ST.with(|s| s.borrow().as_ref().and_then(|st| st.ui.upgrade()));
     let Some(ui) = ui else { return };
+    ui.set_playlists_open(false);
     ui.set_tab(1);
     crate::collection::open_playlist(&uid, &kind, &title);
 }

@@ -809,6 +809,116 @@ component ShelfPage inherits Rectangle {
     }
 }
 
+/// Список из профиля на отдельном экране: история и свои плейлисты.
+component ProfileListPage inherits Rectangle {
+    in property <string> title;
+    in property <string> empty;
+    in property <[HomeRow]> rows;
+    in property <bool> loading: false;
+    in property <string> error: "";
+    callback back();
+    callback retry();
+    callback play(int);
+    callback menu(int);
+
+    background: Theme.bg;
+
+    // Слой непрозрачный: пустые тапы не должны попадать на профиль под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: list-back-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                list-back-ta := TouchArea {
+                    clicked => { root.back(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: root.title;
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            visible: root.loading || root.error != "" || root.rows.length == 0;
+            text: root.loading
+                ? "Загружаем…"
+                : root.error != ""
+                    ? root.error
+                    : root.empty;
+            color: root.error != "" ? #ff8a80 : Theme.sub;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        if root.error != "": Rectangle {
+            width: 140px;
+            height: 38px;
+            border-radius: 19px;
+            background: list-retry-ta.pressed ? Theme.pressed : Theme.card;
+            Text {
+                text: "Повторить";
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            list-retry-ta := TouchArea {
+                clicked => { root.retry(); }
+            }
+        }
+
+        if root.rows.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, root.rows.length * 64px);
+            for row[i] in root.rows: HomeFeedRow {
+                width: parent.width;
+                y: i * 64px;
+                item: row;
+                activate => { root.play(i); }
+                menu => { root.menu(i); }
+            }
+        }
+    }
+}
+
 /// Кнопка сегмента «Плейлисты» / «Мне нравится» / «Альбомы».
 component SegmentButton inherits Rectangle {
     in property <string> label;
@@ -1521,6 +1631,10 @@ component ProfilePage inherits Rectangle {
     callback wave-motion-changed(bool);
     callback eq-toggle();
     callback eq-open-panel();
+    // Свои плейлисты и история живут на отдельных экранах: из профиля только
+    // переходы, чтобы не раздувать страницу.
+    callback open-playlists();
+    callback open-history();
 
     VerticalLayout {
         padding-left: 18px;
@@ -1650,26 +1764,15 @@ component ProfilePage inherits Rectangle {
                 }
 
                 SettingsHeading { label: "Мои плейлисты"; }
-                if !Profile.loading && Profile.error == "" && Profile.playlists.length == 0: Text {
-                    text: "Своих плейлистов пока нет";
-                    color: Theme.sub;
-                    font-size: 12px;
-                }
-                for row[i] in Profile.playlists: HomeFeedRow {
-                    item: row;
-                    activate => { Profile.open-playlist(i); }
+                ProfileButton {
+                    label: "Открыть мои плейлисты";
+                    clicked => { root.open-playlists(); }
                 }
 
                 SettingsHeading { label: "История"; }
-                if !Profile.loading && Profile.error == "" && Profile.history.length == 0: Text {
-                    text: "История прослушиваний пуста";
-                    color: Theme.sub;
-                    font-size: 12px;
-                }
-                for row[i] in Profile.history: HomeFeedRow {
-                    item: row;
-                    activate => { Profile.play-history(i); }
-                    menu => { Profile.history-menu(i); }
+                ProfileButton {
+                    label: "Открыть историю прослушиваний";
+                    clicked => { root.open-history(); }
                 }
 
                 SettingsHeading { label: "Качество звука"; }
@@ -4100,6 +4203,10 @@ export component App inherits Window {
     in-out property <[HomeRow]> shelf-rows;
     in-out property <bool> shelf-loading: false;
     in-out property <string> shelf-error: "";
+    // История прослушиваний: отдельный экран поверх профиля.
+    in-out property <bool> history-open: false;
+    // Свои плейлисты: отдельный экран поверх профиля.
+    in-out property <bool> playlists-open: false;
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
     // Настройки профиля. Индекс качества совпадает с `Config`:
@@ -4304,6 +4411,8 @@ export component App inherits Window {
                     wave-motion-changed(on) => { root.wave-motion-changed(on); }
                     eq-toggle => { root.eq-toggle(); }
                     eq-open-panel => { root.eq-open-panel(); }
+                    open-playlists => { root.playlists-open = true; }
+                    open-history => { root.history-open = true; }
                     logout => {
                         Now.lyrics-open = false;
                         Now.timer-open = false;
@@ -4311,6 +4420,8 @@ export component App inherits Window {
                         Now.about-open = false;
                         root.shelf-open = false;
                         root.artist-open = false;
+                        root.history-open = false;
+                        root.playlists-open = false;
                         root.player-open = false;
                         root.logout();
                     }
@@ -4420,6 +4531,41 @@ export component App inherits Window {
             retry => { root.shelf-retry(); }
             activate(index) => { root.shelf-activate(index); }
             menu(index) => { root.shelf-menu(index); }
+        }
+
+        // Свои плейлисты: отдельный экран поверх профиля, ниже страницы
+        // исполнителя и шторки действий. Данные общие с профилем.
+        if root.logged-in && root.playlists-open: ProfileListPage {
+            width: parent.width;
+            height: parent.height;
+            title: "Мои плейлисты";
+            empty: "Своих плейлистов пока нет";
+            rows: Profile.playlists;
+            loading: Profile.loading;
+            error: Profile.error;
+            back => { root.playlists-open = false; }
+            retry => { Profile.retry(); }
+            play(index) => {
+                root.playlists-open = false;
+                Profile.open-playlist(index);
+            }
+            menu(index) => { }
+        }
+
+        // История прослушиваний: отдельный экран поверх профиля, ниже страницы
+        // исполнителя и шторки действий. Данные общие с профилем.
+        if root.logged-in && root.history-open: ProfileListPage {
+            width: parent.width;
+            height: parent.height;
+            title: "История";
+            empty: "История прослушиваний пуста";
+            rows: Profile.history;
+            loading: Profile.loading;
+            error: Profile.error;
+            back => { root.history-open = false; }
+            retry => { Profile.retry(); }
+            play(index) => { Profile.play-history(index); }
+            menu(index) => { Profile.history-menu(index); }
         }
 
         // Страница исполнителя — самый верхний слой: перекрывает контент,
