@@ -3,6 +3,8 @@
 use std::thread;
 use std::time::Instant;
 
+use rodio::Source as _;
+
 use crate::api::{Api, Res, StreamUrl, Track};
 use crate::audio::decode::Decoded;
 use crate::audio::stream::Buf;
@@ -120,6 +122,10 @@ impl Engine {
             return;
         }
         let fade_in = std::mem::take(&mut self.fade_in);
+        // У старых офлайн-файлов нет duration_ms в метаданных. Декодер знает
+        // длину: сохраняем её в состояние и в текущий трек, чтобы работали
+        // прогресс и перемотка.
+        let total = src.total_duration().map(|d| d.as_secs_f32()).filter(|d| *d > 0.0);
         let src = self.source(src, fade_in);
         let vol = self.gain();
         let paused = self.paused;
@@ -138,6 +144,18 @@ impl Engine {
         self.loaded = true;
         self.held_pos = None;
         self.sh().loading = false;
+        if let Some(total) = total {
+            let mut s = self.sh();
+            if s.duration <= 0.0 {
+                s.duration = total;
+            }
+            drop(s);
+            if let Some(t) = self.q.current.as_mut() {
+                if t.duration_ms == 0 {
+                    t.duration_ms = (total * 1000.0).round() as u64;
+                }
+            }
+        }
         if let Some(l) = self.wave.listen.as_mut().filter(|_| !paused) {
             l.go();
         }

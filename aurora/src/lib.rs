@@ -32,6 +32,7 @@ mod netmsg;
 mod netretry;
 mod nonmusic;
 mod offline;
+mod offline_view;
 mod output;
 mod perf;
 mod pins;
@@ -437,6 +438,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     reset_wave_start();
     ui.set_history_open(false);
     ui.set_playlists_open(false);
+    ui.set_downloads_open(false);
     netretry::clear();
     {
         let downloads = ui.global::<Downloads>();
@@ -447,6 +449,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     collection::clear();
     artist::clear();
     profile::clear();
+    offline_view::clear();
     about::clear();
     home::clear();
     nonmusic::clear();
@@ -637,6 +640,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // Громкость на телефоне задают системные кнопки; свой ползунок не нужен.
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
+    // Экран скачанного: читает локальный кэш и не зависит от сети.
+    offline_view::start(&ui, player.clone());
     log("aurora: media запущен");
     perf::mark("плеер и медиа");
     // Шторка действий с треком нужна везде, где есть строки треков.
@@ -938,6 +943,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         if let Some(ui) = weak.upgrade() {
             ui.set_history_open(false);
             ui.set_playlists_open(false);
+            ui.set_downloads_open(false);
             ui.set_tab(tab.clamp(0, 3));
             if ui.get_tab() == 1 {
                 collection::ensure_loaded();
@@ -950,6 +956,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
         }
     });
+
+    {
+        // Экран «Скачанное»: данные только из локального кэша.
+        let offline = ui.global::<Offline>();
+        offline.on_retry(offline_view::refresh);
+        offline.on_play(offline_view::play);
+        offline.on_menu(offline_view::menu);
+    }
 
     {
         let weak = ui.as_weak();

@@ -79,7 +79,7 @@ pub fn open_track(ui: &App, track: Track) {
     ui.set_track_menu_liked(liked);
     // Сразу показываем состояние: скачан ли трек и не качается ли он сейчас.
     ui.set_track_menu_download_label(download_label(&track.id).into());
-    ui.set_track_menu_has_artist(!track.artist_list.is_empty());
+    ui.set_track_menu_has_artist(track.artist_list.first().is_some_and(|a| !a.id.is_empty()));
     ui.set_track_menu_has_album(track.album_id.as_deref().is_some_and(|id| !id.is_empty()));
     ui.set_track_menu_open(true);
 }
@@ -144,7 +144,7 @@ pub fn action(id: &str) {
             }
         }
         "artist" => {
-            if let Some(a) = track.artist_list.first() {
+            if let Some(a) = track.artist_list.first().filter(|a| !a.id.is_empty()) {
                 log(format!("меню трека: исполнитель «{}»", a.name));
                 crate::artist::open(&a.id);
             }

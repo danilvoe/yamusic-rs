@@ -9,16 +9,95 @@
 //! переименовывается и удаляется в фоне; при удалении пакета APM стирает
 //! данные приложения сам.
 
+use crate::api::Track;
 use crate::config::log;
 use crate::save;
 use crate::sys;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const EXTENSIONS: [&str; 4] = ["flac", "mp3", "m4a", "aac"];
+
+/// Метаданные скачанного трека. Нужны, чтобы показать список и собрать
+/// `Track` без сети: в `index.json` лежит только путь.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SavedTrack {
+    pub id: String,
+    pub title: String,
+    pub version: String,
+    pub artists: String,
+    pub artist_id: String,
+    pub album: String,
+    pub album_id: Option<String>,
+    pub duration_ms: u64,
+    pub position: Option<u32>,
+    pub year: Option<u32>,
+    pub cover: Option<String>,
+    pub explicit: bool,
+    pub kind: String,
+    pub remember_position: bool,
+    pub stream_progress: Option<f32>,
+}
+
+impl SavedTrack {
+    fn from_track(t: &Track) -> SavedTrack {
+        SavedTrack {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            version: t.version.clone(),
+            artists: t.artists.clone(),
+            artist_id: t.artist_list.first().map(|a| a.id.clone()).unwrap_or_default(),
+            album: t.album_title.clone(),
+            album_id: t.album_id.clone(),
+            duration_ms: t.duration_ms,
+            position: t.position,
+            year: t.year,
+            cover: t.cover.clone(),
+            explicit: t.explicit,
+            kind: t.kind.clone(),
+            remember_position: t.remember_position,
+            stream_progress: t.stream_progress,
+        }
+    }
+
+    /// Собрать трек для очереди плеера. `parse_track` заполняет служебные
+    /// поля, которые нельзя задать снаружи ядра.
+    pub fn to_track(&self) -> Option<Track> {
+        let artists = if self.artists.is_empty() {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{ "id": self.artist_id, "name": self.artists }])
+        };
+        let albums = if self.album.is_empty() && self.album_id.is_none() {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{
+                "id": self.album_id,
+                "title": self.album,
+                "year": self.year,
+                "trackPosition": { "index": self.position },
+            }])
+        };
+        let v = serde_json::json!({
+            "id": self.id,
+            "title": self.title,
+            "version": self.version,
+            "artists": artists,
+            "albums": albums,
+            "durationMs": self.duration_ms,
+            "coverUri": self.cover,
+            "contentWarning": if self.explicit { "explicit" } else { "" },
+            "type": self.kind,
+            "rememberPosition": self.remember_position,
+            "streamProgress": { "endPositionSec": self.stream_progress },
+        });
+        crate::api::parse_track(&v)
+    }
+}
 
 /// Кэш открыт только у вошедшего аккаунта: после выхода локальные файлы не
 /// должны подхватываться даже случайно.
@@ -102,7 +181,7 @@ pub fn relative(t: &crate::api::Track, ext: &str) -> PathBuf {
 }
 
 /// Переложить готовый файл в кэш по относительному пути `relative`.
-pub fn store(file: &Path, id: &str, relative: &Path) -> Result<PathBuf, String> {
+pub fn store(file: &Path, track: &Track, relative: &Path) -> Result<PathBuf, String> {
     let _guard = LOCK.lock().map_err(|_| "офлайн-кэш заблокирован")?;
     if !OPEN.load(Ordering::SeqCst) {
         return Err("офлайн-кэш закрыт".into());
@@ -121,15 +200,22 @@ pub fn store(file: &Path, id: &str, relative: &Path) -> Result<PathBuf, String> 
 
     let mut index = read_index();
     let rel = relative.to_string_lossy().to_string();
-    if let Some(old) = index.insert(id.to_string(), rel) {
+    if let Some(old) = index.insert(track.id.clone(), rel) {
         let old = root.join(old);
         if old != dst {
             let _ = std::fs::remove_file(old);
         }
     }
     write_index(&index)?;
+    // Метаданные пишем отдельно: без них трек всё равно играет, но список
+    // скачанного покажет только имя файла.
+    let mut meta = read_meta();
+    meta.insert(track.id.clone(), SavedTrack::from_track(track));
+    if let Err(e) = write_meta(&meta) {
+        log(format!("офлайн: метаданные {}: {e}", track.id));
+    }
     // Старое качество и старое плоское имя того же трека больше не нужны.
-    if let Some(stem) = file_stem(id) {
+    if let Some(stem) = file_stem(&track.id) {
         for ext in EXTENSIONS {
             let legacy = root.join(format!("{stem}.{ext}"));
             if legacy != dst {
@@ -138,6 +224,103 @@ pub fn store(file: &Path, id: &str, relative: &Path) -> Result<PathBuf, String> 
         }
     }
     Ok(dst)
+}
+
+/// Дописать метаданные для уже лежащего в кэше трека (старые загрузки).
+pub fn remember(track: &Track) {
+    let Ok(_guard) = LOCK.lock() else { return };
+    if !OPEN.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut meta = read_meta();
+    meta.insert(track.id.clone(), SavedTrack::from_track(track));
+    if let Err(e) = write_meta(&meta) {
+        log(format!("офлайн: метаданные {}: {e}", track.id));
+    }
+}
+
+/// Список скачанных треков для экрана «Скачанное». Старые файлы без
+/// метаданных показываются по имени папки и файла.
+pub fn catalog() -> Vec<SavedTrack> {
+    let Ok(_guard) = LOCK.lock() else { return Vec::new() };
+    let root = dir();
+    let index = read_index();
+    let meta = read_meta();
+    let mut seen = HashSet::new();
+    let mut tracks = Vec::new();
+
+    for (id, rel) in &index {
+        let path = root.join(rel);
+        if !path.metadata().is_ok_and(|m| m.len() > 0) {
+            continue;
+        }
+        seen.insert(id.clone());
+        let mut item = meta.get(id).cloned().unwrap_or_else(|| derive(id, rel));
+        item.id = id.clone();
+        tracks.push(item);
+    }
+
+    // Старые плоские файлы `<id>.<ext>` в корне кэша.
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else { continue };
+            if !EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            if !seen.insert(stem.to_string()) {
+                continue;
+            }
+            let mut item = meta.get(stem).cloned().unwrap_or_else(|| derive(stem, stem));
+            item.id = stem.to_string();
+            tracks.push(item);
+        }
+    }
+
+    tracks.sort_by(|a, b| {
+        a.artists
+            .to_lowercase()
+            .cmp(&b.artists.to_lowercase())
+            .then_with(|| a.album.to_lowercase().cmp(&b.album.to_lowercase()))
+            .then_with(|| a.position.cmp(&b.position))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    tracks
+}
+
+/// Имя трека из старого относительного пути: «Исполнитель/Альбом/NN - …».
+fn derive(id: &str, rel: &str) -> SavedTrack {
+    let path = Path::new(rel);
+    let parts: Vec<&str> = path.components().filter_map(|c| c.as_os_str().to_str()).collect();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(id);
+    let mut title = stem.to_string();
+    let (artist, album) = match parts.len() {
+        0 | 1 => (String::new(), String::new()),
+        2 => (parts[0].to_string(), String::new()),
+        _ => (parts[0].to_string(), parts[1].to_string()),
+    };
+    if let Some((first, rest)) = title.split_once(" - ") {
+        if !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            title = rest.to_string();
+        }
+    }
+    if !artist.is_empty() {
+        if let Some(rest) = title.strip_prefix(&format!("{artist} - ")) {
+            title = rest.to_string();
+        }
+    }
+    SavedTrack {
+        id: id.to_string(),
+        title,
+        artists: artist,
+        album,
+        kind: "music".into(),
+        ..SavedTrack::default()
+    }
 }
 
 fn index_path() -> PathBuf {
@@ -155,6 +338,26 @@ fn write_index(index: &HashMap<String, String>) -> Result<(), String> {
     let path = index_path();
     let tmp = path.with_extension("json.part");
     let text = serde_json::to_string(index).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    private_file(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn meta_path() -> PathBuf {
+    dir().join("meta.json")
+}
+
+fn read_meta() -> HashMap<String, SavedTrack> {
+    std::fs::read_to_string(meta_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_meta(meta: &HashMap<String, SavedTrack>) -> Result<(), String> {
+    let path = meta_path();
+    let tmp = path.with_extension("json.part");
+    let text = serde_json::to_string(meta).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     private_file(&path).map_err(|e| format!("{}: {e}", path.display()))
@@ -267,13 +470,28 @@ mod tests {
         let src = base.join("track.mp3");
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(&src, b"ID3test").unwrap();
-        let dst = store(&src, "12345", Path::new("Исполнитель/Альбом/01 - Трек.mp3")).unwrap();
+        let track = crate::api::parse_track(&serde_json::json!({
+            "id": "12345",
+            "title": "Трек",
+            "artists": [{ "name": "Исполнитель" }],
+            "albums": [{ "title": "Альбом", "trackPosition": { "index": 1 } }],
+            "durationMs": 123000,
+        }))
+        .unwrap();
+        let dst = store(&src, &track, Path::new("Исполнитель/Альбом/01 - Трек.mp3")).unwrap();
         assert!(dst.ends_with("Исполнитель/Альбом/01 - Трек.mp3"));
         assert_eq!(lookup("12345"), Some((dst, "MP3".into())));
         assert!(has("12345"));
+        let list = catalog();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "Трек");
+        assert_eq!(list[0].artists, "Исполнитель");
+        assert_eq!(list[0].album, "Альбом");
+        assert_eq!(list[0].to_track().unwrap().duration_ms, 123000);
         clear();
         assert!(!dir().exists());
         assert!(!has("12345"));
+        assert!(catalog().is_empty());
         let _ = std::fs::remove_dir_all(&base);
         std::env::remove_var("XDG_DATA_HOME");
         std::env::remove_var("XDG_CACHE_HOME");

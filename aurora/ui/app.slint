@@ -127,6 +127,17 @@ export global Profile {
     callback open-link(string);
 }
 
+/// Скачанные треки: список читается из локального кэша, сеть не нужна.
+export global Offline {
+    in-out property <[HomeRow]> rows;
+    in-out property <bool> loading: false;
+    in-out property <string> error: "";
+
+    callback retry();
+    callback play(int);
+    callback menu(int);
+}
+
 
 export global Now {
     in-out property <string> title: "Ничего не играет";
@@ -1635,6 +1646,7 @@ component ProfilePage inherits Rectangle {
     // переходы, чтобы не раздувать страницу.
     callback open-playlists();
     callback open-history();
+    callback open-downloads();
 
     VerticalLayout {
         padding-left: 18px;
@@ -1849,6 +1861,10 @@ component ProfilePage inherits Rectangle {
                 }
 
                 SettingsHeading { label: "Скачивание"; }
+                ProfileButton {
+                    label: "Скачанные треки";
+                    clicked => { root.open-downloads(); }
+                }
                 Text {
                     text: Downloads.status != ""
                         ? Downloads.status
@@ -4207,6 +4223,8 @@ export component App inherits Window {
     in-out property <bool> history-open: false;
     // Свои плейлисты: отдельный экран поверх профиля.
     in-out property <bool> playlists-open: false;
+    // Скачанные треки: отдельный экран поверх профиля.
+    in-out property <bool> downloads-open: false;
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
     // Настройки профиля. Индекс качества совпадает с `Config`:
@@ -4413,6 +4431,10 @@ export component App inherits Window {
                     eq-open-panel => { root.eq-open-panel(); }
                     open-playlists => { root.playlists-open = true; }
                     open-history => { root.history-open = true; }
+                    open-downloads => {
+                        root.downloads-open = true;
+                        Offline.retry();
+                    }
                     logout => {
                         Now.lyrics-open = false;
                         Now.timer-open = false;
@@ -4422,6 +4444,7 @@ export component App inherits Window {
                         root.artist-open = false;
                         root.history-open = false;
                         root.playlists-open = false;
+                        root.downloads-open = false;
                         root.player-open = false;
                         root.logout();
                     }
@@ -4566,6 +4589,22 @@ export component App inherits Window {
             retry => { Profile.retry(); }
             play(index) => { Profile.play-history(index); }
             menu(index) => { Profile.history-menu(index); }
+        }
+
+        // Скачанные треки: локальный кэш, работает без сети. Ниже страницы
+        // исполнителя и шторки действий.
+        if root.logged-in && root.downloads-open: ProfileListPage {
+            width: parent.width;
+            height: parent.height;
+            title: "Скачанные треки";
+            empty: "Скачанных треков нет";
+            rows: Offline.rows;
+            loading: Offline.loading;
+            error: Offline.error;
+            back => { root.downloads-open = false; }
+            retry => { Offline.retry(); }
+            play(index) => { Offline.play(index); }
+            menu(index) => { Offline.menu(index); }
         }
 
         // Страница исполнителя — самый верхний слой: перекрывает контент,
