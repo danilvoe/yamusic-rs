@@ -153,12 +153,14 @@
 
 ### Ориентация и форк winit
 
-Поворот отдан композитору: в `.desktop` стоит
-`OrientationBehavior=Lazy` и `Orientation=All`. В форке winit
-`set_transform` больше не вызывает `set_content_orientation_mask` и
-`set_buffer_transform`: иначе композитор поворачивал бы уже готовый UI.
-`wl_output::transform` используется только для свойства `STATUSBAR_VISIBLE`.
-Портретная раскладка проверена на T1; сам поворот проверяется вручную.
+Приложение портретное: в `.desktop` стоит только `Orientation=Portrait`.
+Поворот через композитор (`OrientationBehavior=Lazy`, `Orientation=All`)
+удалён: Aurora 5.1 отвергает группу `[X-Aurora-Capabilities]` на уровне
+APM, и пакет вообще не устанавливается. В форке winit `set_transform`
+снова выставляет `PortraitOrientation` и `set_buffer_transform(Normal)`:
+без этого композитор поворачивает уже готовый UI. `wl_output::transform`
+используется только для свойства `STATUSBAR_VISIBLE`. Портретная раскладка
+проверена на T1.
 
 Форк winit по-прежнему нужен для `wl_shell`, Maliit и работы окна на Авроре.
 

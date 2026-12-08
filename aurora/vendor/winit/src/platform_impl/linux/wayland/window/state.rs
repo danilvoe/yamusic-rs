@@ -22,7 +22,7 @@ use tracing::{info, warn};
 use wayland_client::protocol::wl_output::Transform;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
-use wayland_protocols_plasma::surface_extension::client::qt_extended_surface::QtExtendedSurface;
+use wayland_protocols_plasma::surface_extension::client::qt_extended_surface::{Orientation, QtExtendedSurface};
 
 use crate::cursor::CustomCursor as RootCustomCursor;
 use crate::dpi::{LogicalPosition, LogicalSize, PhysicalSize, Size};
@@ -798,6 +798,7 @@ impl WindowState {
     pub fn set_transform(&mut self, transform: Transform) {
         self.transform = transform;
         if let Some(extended_surface) = self.extended_surface.as_ref() {
+            extended_surface.set_content_orientation_mask(Orientation::PortraitOrientation as _);
             match transform {
                 Transform::Normal | Transform::Flipped180 => {
                     extended_surface.update_generic_property("STATUSBAR_VISIBLE".to_string(), Q_VARIANT_BOOL_TRUE.to_vec());
@@ -810,9 +811,12 @@ impl WindowState {
                 }
             }
         }
-        // Поворот выполняет композитор (OrientationBehavior=Lazy). Клиент не
-        // объявляет буфер повёрнутым: иначе композитор повернул бы уже
-        // готовый UI и текст пошёл бы боком.
+        // Аврора отдаёт выход с transform=1 (портретная панель, повёрнутая
+        // относительно нативной landscape-развёртки). Slint рисует буфер в
+        // логических координатах окна 720x1600, и если объявить буфер
+        // повёрнутым, композитор крутит уже готовый UI — текст идёт боком.
+        // Держим Normal: композитор сам разворачивает выход.
+        let _ = self.window.set_buffer_transform(Transform::Normal);
     }
 
     /// Действия на карточке приложения в переключателе задач. Строка
