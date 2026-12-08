@@ -15,7 +15,6 @@ use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::pointer::ThemedPointer;
 use sctk::seat::SeatState;
-use sctk::shell::WaylandSurface;
 use sctk::shm::slot::SlotPool;
 use sctk::shm::{Shm, ShmHandler};
 use sctk::subcompositor::SubcompositorState;
@@ -371,12 +370,6 @@ impl OutputHandler for WinitState {
         {
             let mut window_state = self.windows.get_mut().iter().next().unwrap().1.lock().unwrap();
             window_state.set_transform(updated.transform());
-            if window_state.window.set_buffer_transform(updated.transform()).is_ok() {
-                window_state.window.commit();
-            } else {
-                // Handle error case
-                // Add logging
-            }
         }
 
         println!("Updated output: {:?} {:?} {:?}\n", updated.position(), updated.transform(), updated.size());

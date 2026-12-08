@@ -17,5 +17,10 @@ ExecDBus=/usr/bin/ru.lifeteo.yamusicrs
 # экземпляру, и приложение поднимает окно вместо ApplicationAlreadyRunning.
 Intents=Start
 
+[X-Aurora-Capabilities]
+# Поворот выполняет композитор: приложение не трогает buffer_transform,
+# а Slint перестраивает раскладку под новый размер окна.
+OrientationBehavior=Lazy
+
 [X-Aurora-Application]
-Orientation=Portrait
+Orientation=All
