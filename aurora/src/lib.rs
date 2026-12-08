@@ -20,6 +20,8 @@ mod about;
 mod blob;
 mod clipboard;
 mod collection;
+mod cover;
+mod cover_actions;
 mod download;
 mod home;
 mod images;
@@ -640,6 +642,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // Громкость на телефоне задают системные кнопки; свой ползунок не нужен.
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
+    // Кнопки на карточке приложения в переключателе задач.
+    cover_actions::start(player.clone());
     // Экран скачанного: читает локальный кэш и не зависит от сети.
     offline_view::start(&ui, player.clone());
     log("aurora: media запущен");
@@ -907,6 +911,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             ticks += 1;
             sync_now(&ui, &player);
+            cover_actions::sync(&ui, &player);
+            cover::ensure_started(&ui);
+            cover::sync(&ui);
             sleep::tick(&ui, &player, &sleep_timer);
             session::tick(&player);
             // Замеры старта, кадров и памяти: пишет только UI-поток.

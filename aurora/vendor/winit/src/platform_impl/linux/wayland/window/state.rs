@@ -20,6 +20,7 @@ use sctk::shm::Shm;
 use sctk::subcompositor::SubcompositorState;
 use tracing::{info, warn};
 use wayland_client::protocol::wl_output::Transform;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
 use wayland_protocols_plasma::surface_extension::client::qt_extended_surface::QtExtendedSurface;
 
@@ -43,6 +44,30 @@ const MIN_WINDOW_SIZE: LogicalSize<u32> = LogicalSize::new(2, 1);
 
 const Q_VARIANT_BOOL_TRUE: &[u8] = &[0, 0, 0, 1, 0, 1];
 const Q_VARIANT_BOOL_FALSE: &[u8] = &[0, 0, 0, 1, 0, 0];
+
+/// QVariant(qulonglong) в формате QDataStream: тип, флаг null, число.
+fn qvariant_ulonglong(value: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(13);
+    out.extend_from_slice(&5u32.to_be_bytes()); // QMetaType::ULongLong
+    out.push(0); // не null
+    out.extend_from_slice(&value.to_be_bytes());
+    out
+}
+
+/// QVariant(QString) в формате QDataStream (Qt 5): тип, флаг null, длина
+/// UTF-16BE в байтах и сами двухбайтовые символы. Так же устроены
+/// Q_VARIANT_BOOL_* выше.
+fn qvariant_qstring(value: &str) -> Vec<u8> {
+    let units: Vec<u16> = value.encode_utf16().collect();
+    let mut out = Vec::with_capacity(9 + units.len() * 2);
+    out.extend_from_slice(&10u32.to_be_bytes()); // QMetaType::QString
+    out.push(0); // не null
+    out.extend_from_slice(&((units.len() * 2) as u32).to_be_bytes());
+    for unit in units {
+        out.extend_from_slice(&unit.to_be_bytes());
+    }
+    out
+}
 
 /// The state of the window which is being updated from the [`WinitState`].
 pub struct WindowState {
@@ -788,6 +813,51 @@ impl WindowState {
         // Поворот выполняет композитор (OrientationBehavior=Lazy). Клиент не
         // объявляет буфер повёрнутым: иначе композитор повернул бы уже
         // готовый UI и текст пошёл бы боком.
+    }
+
+    /// Действия на карточке приложения в переключателе задач. Строка
+    /// разбирается Silica/Lipstick: по четыре поля на действие (сервис, путь,
+    /// номер, иконка) и общий флаг фона.
+    pub fn set_cover_actions(&mut self, actions: &str) {
+        if let Some(extended_surface) = self.extended_surface.as_ref() {
+            extended_surface.update_generic_property("_APP_COVER_ACTION".to_string(), qvariant_qstring(actions));
+            let _ = self.window.commit();
+        }
+    }
+
+    /// Есть ли у композитора расширение обложек (`qt_surface_extension`).
+    #[inline]
+    pub fn has_cover_support(&self) -> bool {
+        self.extended_surface.is_some()
+    }
+
+    /// Основное окно: сообщить композитору, что у приложения есть отдельная
+    /// обложка, и каким окном она является.
+    pub fn set_cover_source(&mut self, cover_winid: u64, app_winid: u64) {
+        if let Some(extended_surface) = self.extended_surface.as_ref() {
+            extended_surface.update_generic_property("WINID".to_string(), qvariant_ulonglong(app_winid));
+            extended_surface.update_generic_property("SAILFISH_HAVE_COVER".to_string(), Q_VARIANT_BOOL_TRUE.to_vec());
+            extended_surface.update_generic_property(
+                "SAILFISH_COVER_WINDOW".to_string(),
+                qvariant_qstring(&format!("__winref:{cover_winid}")),
+            );
+            let _ = self.window.commit();
+        }
+    }
+
+    /// Окно-обложка: transient к основному окну и категория `cover`, по
+    /// которой композитор использует его как карточку на домашнем экране.
+    pub fn set_cover_surface(&mut self, cover_winid: u64, parent: &WlSurface) {
+        self.window.set_transient(parent);
+        self.window.set_title("_CoverWindow".to_string());
+        if let Some(extended_surface) = self.extended_surface.as_ref() {
+            extended_surface.update_generic_property("WINID".to_string(), qvariant_ulonglong(cover_winid));
+            extended_surface.update_generic_property("CATEGORY".to_string(), qvariant_qstring("cover"));
+            extended_surface.update_generic_property("TRANSPARENT".to_string(), Q_VARIANT_BOOL_TRUE.to_vec());
+            extended_surface.update_generic_property("STATUSBAR_VISIBLE".to_string(), Q_VARIANT_BOOL_FALSE.to_vec());
+            extended_surface.update_generic_property("BACKGROUND_VISIBLE".to_string(), Q_VARIANT_BOOL_FALSE.to_vec());
+            let _ = self.window.commit();
+        }
     }
 
     /// Make window background blurred

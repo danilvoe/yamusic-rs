@@ -319,6 +319,45 @@ impl Window {
     }
 
     #[inline]
+    pub fn set_cover_actions(&self, actions: &str) {
+        match self {
+            #[cfg(wayland_platform)]
+            Window::Wayland(w) => w.set_cover_actions(actions),
+            #[cfg(x11_platform)]
+            Window::X(_) => {
+                let _ = actions;
+            },
+        }
+    }
+
+    /// Окно-обложка создано: сообщить композитору (только Аврора).
+    #[inline]
+    pub fn announce_cover(&self, cover_winid: u64, app_winid: u64) {
+        match self {
+            #[cfg(wayland_platform)]
+            Window::Wayland(w) => w.announce_cover(cover_winid, app_winid),
+            #[cfg(x11_platform)]
+            Window::X(_) => {
+                let _ = (cover_winid, app_winid);
+            },
+        }
+    }
+
+    /// Следующее окно станет системной обложкой этого окна (только Аврора).
+    #[inline]
+    pub fn prepare_cover(&self, cover_winid: u64, app_winid: u64) -> bool {
+        match self {
+            #[cfg(wayland_platform)]
+            Window::Wayland(w) => w.prepare_cover(cover_winid, app_winid),
+            #[cfg(x11_platform)]
+            Window::X(_) => {
+                let _ = (cover_winid, app_winid);
+                false
+            },
+        }
+    }
+
+    #[inline]
     pub fn set_transparent(&self, transparent: bool) {
         x11_or_wayland!(match self; Window(w) => w.set_transparent(transparent));
     }

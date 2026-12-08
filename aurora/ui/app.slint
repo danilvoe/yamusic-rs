@@ -4191,6 +4191,100 @@ component PlaylistPickerSheet inherits Rectangle {
     }
 }
 
+/// Карточка трека для системной обложки: её рисует композитор на домашнем
+/// экране вместо снимка окна. Шапку с иконкой приложения и кнопки быстрых
+/// действий система рисует поверх, поэтому снизу оставлено место.
+component CoverCard inherits Rectangle {
+    in property <string> song-title: "Ничего не играет";
+    in property <string> song-artists: "";
+    in property <image> cover;
+    in property <bool> has-track: true;
+    // Нижнюю часть обложки перекрывают кнопки быстрых действий.
+    property <length> actions-area: 56px;
+    property <length> art-size: 210px;
+    property <length> block-height: root.art-size + 74px;
+    property <length> top: max(6px, (root.height - root.actions-area - root.block-height) / 2);
+
+    background: Theme.bg;
+
+    Rectangle {
+        x: (root.width - root.art-size) / 2;
+        y: root.top;
+        width: root.art-size;
+        height: root.art-size;
+        border-radius: 14px;
+        background: Theme.card;
+        clip: true;
+
+        Text {
+            text: "♪";
+            color: Theme.muted;
+            font-size: 64px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.cover;
+            image-fit: ImageFit.cover;
+            visible: root.has-track;
+        }
+    }
+
+    Text {
+        x: 10px;
+        y: root.top + root.art-size + 10px;
+        width: root.width - 20px;
+        text: root.song-title;
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        max-lines: 2;
+        overflow: elide;
+    }
+    Text {
+        x: 10px;
+        y: root.top + root.art-size + 36px;
+        width: root.width - 20px;
+        text: root.song-artists;
+        color: Theme.sub;
+        font-size: 11px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// Системная обложка приложения: отдельное окно, которое композитор держит
+/// на домашнем экране. Содержимое обновляется из основного окна.
+export component CoverWindow inherits Window {
+    in-out property <string> song-title: "Ничего не играет";
+    in-out property <string> song-artists: "";
+    in-out property <image> cover;
+    in-out property <bool> has-track: true;
+    in-out property <bool> dark: true;
+
+    title: "_CoverWindow";
+    background: Theme.bg;
+    // Композитор держит обложку в кадре 316×392 (логических), рендер идёт в 2×.
+    width: 316px;
+    height: 392px;
+
+    init => { Theme.dark = root.dark; }
+    changed dark => { Theme.dark = root.dark; }
+
+    CoverCard {
+        width: 316px;
+        height: 392px;
+        song-title: root.song-title;
+        song-artists: root.song-artists;
+        cover: root.cover;
+        has-track: root.has-track;
+    }
+}
+
 export component App inherits Window {
     in-out property <int> tab: 0;
     in-out property <bool> logged-in: false;

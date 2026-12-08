@@ -32,6 +32,15 @@ pub(crate) mod state;
 
 pub use state::WindowState;
 
+/// Запрос на создание окна-обложки: следующее созданное окно станет
+/// transient-потомком основного и получит категорию `cover`.
+pub(crate) struct CoverRequest {
+    parent: WlSurface,
+    cover_winid: u64,
+}
+
+static COVER_REQUEST: Mutex<Option<CoverRequest>> = Mutex::new(None);
+
 /// The Wayland window.
 pub struct Window {
     /// Reference to the underlying SCTK window.
@@ -72,6 +81,7 @@ impl Window {
         event_loop_window_target: &ActiveEventLoop,
         attributes: WindowAttributes,
     ) -> Result<Self, RootOsError> {
+        let cover_request = COVER_REQUEST.lock().unwrap().take();
         let queue_handle = event_loop_window_target.queue_handle.clone();
         let mut state = event_loop_window_target.state.borrow_mut();
 
@@ -127,30 +137,40 @@ impl Window {
         window_state.set_resizable(attributes.resizable);
 
         // Set startup mode.
-        match attributes.fullscreen.map(Into::into) {
-            Some(Fullscreen::Exclusive(_)) => {
-                warn!("`Fullscreen::Exclusive` is ignored on Wayland");
-            },
-            #[cfg_attr(not(x11_platform), allow(clippy::bind_instead_of_map))]
-            Some(Fullscreen::Borderless(monitor)) => {
-                let output = monitor.and_then(|monitor| match monitor {
-                    PlatformMonitorHandle::Wayland(monitor) => Some(monitor.proxy),
-                    #[cfg(x11_platform)]
-                    PlatformMonitorHandle::X(_) => None,
-                });
+        if let Some(cover) = cover_request {
+            // Окно-обложка: transient к основному окну, без fullscreen и
+            // отдельного toplevel. Композитор рисует его на домашнем экране.
+            window_state.set_cover_surface(cover.cover_winid, &cover.parent);
+            // Композитор держит обложку в кадре 2× (панель 720×1600 при
+            // Wayland-scale 1), поэтому клиент тоже рендерит в 2×.
+            window_state.set_scale_factor(2.0);
+            window_state.resize(size.to_logical(1.0));
+        } else {
+            match attributes.fullscreen.map(Into::into) {
+                Some(Fullscreen::Exclusive(_)) => {
+                    warn!("`Fullscreen::Exclusive` is ignored on Wayland");
+                },
+                #[cfg_attr(not(x11_platform), allow(clippy::bind_instead_of_map))]
+                Some(Fullscreen::Borderless(monitor)) => {
+                    let output = monitor.and_then(|monitor| match monitor {
+                        PlatformMonitorHandle::Wayland(monitor) => Some(monitor.proxy),
+                        #[cfg(x11_platform)]
+                        PlatformMonitorHandle::X(_) => None,
+                    });
 
-                wl_shell_window.set_fullscreen(output.as_ref());
-                window_state.resize(monitor_size.to_logical(window_state.scale_factor()));
-            },
-            _ if attributes.maximized => {
-                wl_shell_window.set_maximized();
-                window_state.resize(monitor_size.to_logical(window_state.scale_factor()));
-            },
-            _ => {
-                wl_shell_window.set_top_level();
-                window_state.resize(monitor_size.to_logical(window_state.scale_factor()));
-            },
-        };
+                    wl_shell_window.set_fullscreen(output.as_ref());
+                    window_state.resize(monitor_size.to_logical(window_state.scale_factor()));
+                },
+                _ if attributes.maximized => {
+                    wl_shell_window.set_maximized();
+                    window_state.resize(monitor_size.to_logical(window_state.scale_factor()));
+                },
+                _ => {
+                    wl_shell_window.set_top_level();
+                    window_state.resize(monitor_size.to_logical(window_state.scale_factor()));
+                },
+            };
+        }
 
         match attributes.cursor {
             Cursor::Icon(icon) => window_state.set_cursor(icon),
@@ -215,6 +235,34 @@ impl Window {
     pub fn set_title(&self, title: impl ToString) {
         let new_title = title.to_string();
         self.window_state.lock().unwrap().set_title(new_title);
+    }
+
+    #[inline]
+    pub fn set_cover_actions(&self, actions: &str) {
+        self.window_state.lock().unwrap().set_cover_actions(actions);
+    }
+
+    /// Повторно сообщить композитору, что окно-обложка уже создано.
+    #[inline]
+    pub fn announce_cover(&self, cover_winid: u64, app_winid: u64) {
+        self.window_state
+            .lock()
+            .unwrap()
+            .set_cover_source(cover_winid, app_winid);
+    }
+
+    /// Подготовить следующее окно как системную обложку этого окна.
+    #[inline]
+    pub fn prepare_cover(&self, cover_winid: u64, app_winid: u64) -> bool {
+        let mut state = self.window_state.lock().unwrap();
+        if !state.has_cover_support() {
+            // Не Аврора: расширения обложек нет, второе окно не создаём.
+            return false;
+        }
+        let parent = self.window.wl_surface().clone();
+        *COVER_REQUEST.lock().unwrap() = Some(CoverRequest { parent, cover_winid });
+        state.set_cover_source(cover_winid, app_winid);
+        true
     }
 
     #[inline]

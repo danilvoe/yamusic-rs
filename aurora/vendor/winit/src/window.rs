@@ -927,6 +927,29 @@ impl Window {
         self.window.maybe_wait_on_main(|w| w.set_title(title))
     }
 
+    /// Действия на карточке приложения в переключателе задач (только Аврора).
+    #[cfg(target_os = "linux")]
+    #[inline]
+    pub fn set_cover_actions(&self, actions: &str) {
+        self.window.maybe_wait_on_main(|w| w.set_cover_actions(actions))
+    }
+
+    /// Окно-обложка создано: сообщить композитору (только Аврора).
+    #[cfg(target_os = "linux")]
+    #[inline]
+    pub fn announce_cover(&self, cover_winid: u64, app_winid: u64) {
+        self.window.maybe_wait_on_main(|w| w.announce_cover(cover_winid, app_winid))
+    }
+
+    /// Подготовить следующее окно как системную обложку этого окна (только
+    /// Аврора). Вызывать перед созданием окна-обложки.
+    #[cfg(target_os = "linux")]
+    #[inline]
+    pub fn prepare_cover(&self, cover_winid: u64, app_winid: u64) -> bool {
+        self.window
+            .maybe_wait_on_main(|w| w.prepare_cover(cover_winid, app_winid))
+    }
+
     /// Change the window transparency state.
     ///
     /// This is just a hint that may not change anything about
