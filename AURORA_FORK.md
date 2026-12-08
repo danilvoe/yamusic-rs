@@ -24,10 +24,10 @@
   на ванильную реализацию, локальный дубль удаляем (правило 16 в `AGENTS.md`).
 - Форк `winit` (`lmaxyz/winit`, ветка `aurora`, ревизия
   `897ac8db579a7df425baaffd185267744b397293`, 0.30.12) лежит в
-  `aurora/vendor/winit` с двумя правками под Аврору (см. «Патчи winit»).
-  Копия в репозитории нужна потому, что `cross` собирает git-зависимости из
-  своего кэша и не видит правку checkout'а. Обновление — только вместе с
-  прогоном на эмуляторе/устройстве.
+  `aurora/vendor/winit` с патчами под `wl_shell`, Maliit и статус-бар; поворот
+  выполняет композитор. Копия в репозитории нужна потому, что `cross`
+  собирает git-зависимости из своего кэша и не видит правку checkout'а.
+  Обновление — только вместе с прогоном на эмуляторе/устройстве.
 - Релизы форка: теги `aurora-v<версия>`, подписанные RPM, исходники.
 
 ## Локальные модули
@@ -55,6 +55,7 @@
 |---|---|---|---|
 | `Buf::local` | `crates/core/src/audio/stream.rs` | чтение локального файла для офлайн-плеера | `нет` |
 | `set_local_track` | `crates/core/src/player/mod.rs` | локальный источник в `load_track` | `нет` |
+| Длительность из декодера | `crates/core/src/player/engine/loading.rs` | старые офлайн-файлы без `duration_ms` | `нет` |
 | `audio::output::Transport` + `set_default_output` | `crates/core/src/audio/output.rs` | выбор аудиовыхода платформой | `нет` |
 | Фича `cpal` в ядре | `crates/core/Cargo.toml` | без неё в сборку Авроры не тянется ALSA | `нет` |
 | MPRIS DesktopEntry | `src/platform/mpris.rs` | имя MPRIS-сервиса для Авроры | `нет` |
@@ -69,7 +70,7 @@
 | `session.rs` | `aurora/src` | продление токена и возврат на вход | `платформенное` |
 | `clipboard.rs` | `aurora/src` | `wl_data_device` вместо arboard | `платформенное` |
 | `ui/` | `aurora/ui` | мобильный UI на Slint | `аналога нет` |
-| Патчи winit | `aurora/vendor/winit` | портрет и transform | `аналога нет (форк)` |
+| Патчи winit | `aurora/vendor/winit` | wl_shell, Maliit и статус-бар; ориентацией управляет композитор | `аналога нет (форк)` |
 | RPM-упаковка | `aurora/rpm` | APM, подпись | `платформенное` |
 | Корневой `/manifest.json` не упаковывается | `aurora/rpm/*.spec` | валидатор 5.1 не разрешает этот путь, APM отклоняет пакет | `платформенное` |
 | Сборка armv7hl | `aurora/Dockerfile.armv7hl`, `Cross.toml`, `.cargo/config.toml` | 32-битные устройства Авроры | `платформенное` |
@@ -148,19 +149,16 @@
   открывает браузер по умолчанию (0.9).
 - [x] Перенос `android/ui` и рабочий MVP (фаза 2).
 
-### Патчи winit
+### Ориентация и форк winit
 
-Обе правки — в `vendor/winit/src/platform_impl/linux/wayland/window/state.rs`,
-обе проявляются только на реальном устройстве (на эмуляторе output transform
-равен `Normal`):
+Поворот отдан композитору: в `.desktop` стоит
+`OrientationBehavior=Lazy` и `Orientation=All`. В форке winit
+`set_transform` больше не вызывает `set_content_orientation_mask` и
+`set_buffer_transform`: иначе композитор поворачивал бы уже готовый UI.
+`wl_output::transform` используется только для свойства `STATUSBAR_VISIBLE`.
+Портретная раскладка проверена на T1; сам поворот проверяется вручную.
 
-- `set_content_orientation_mask(Orientation::PortraitOrientation)` вместо
-  `LandscapeOrientation`. Иначе портретный UI показывается боком, сколько бы
-  ни стояло `Orientation=Portrait` в `.desktop`.
-- `set_buffer_transform(Transform::Normal)` вместо `self.transform`. Аврора
-  отдаёт выход с transform=1: панель физически landscape, но экран портретный.
-  Slint рисует буфер в логических координатах окна (720×1600), и если объявить
-  буфер повёрнутым, композитор крутит уже готовый UI.
+Форк winit по-прежнему нужен для `wl_shell`, Maliit и работы окна на Авроре.
 
 Отдельно, не в winit: первый `show()` на устройстве иногда не доходит до
 композитора, и висит splash. В `aurora/src/lib.rs` первые 9 секунд

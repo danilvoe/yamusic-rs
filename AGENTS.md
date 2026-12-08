@@ -308,7 +308,7 @@ pub fn retry_failed() { /* повторить запрос после 401 */ }
 | `sys.rs` | `FLATPAK_ID` выставляется до потоков; `SLINT_SCALE_FACTOR=2`; пути только XDG приложения |
 | `secret.rs` | `seal`/`open`/`forget`, файлы 0600, атомарная запись |
 | `output.rs` | API как у `src/output.rs`; PulseAudio через dlopen, не cpal |
-| `media.rs` | MPRIS + audioresource + keepalive; ресурс держится, пока выбран трек |
+| `media.rs` | MPRIS + audioresource + keepalive (экран и CPU); ресурс держится, пока выбран трек |
 | `session.rs` | продление за 30 дней и по 401; не обрывать играющий трек |
 | `clipboard.rs` | собственный `wl_data_device`, не arboard |
 
@@ -399,7 +399,8 @@ pub fn retry_failed() { /* повторить запрос после 401 */ }
 |---|---|---|
 | Splash, затем живая обложка; `State: Inactive` | окно не связано с `.desktop` | `slint::set_xdg_app_id(AURORA_APP_ID)` до `show()` |
 | Первый кадр не доходит, splash висит | wl_shell + композитор | `request_redraw()` первые 9 секунд и периодически |
-| Портретный UI показан боком | форк winit ставил Landscape + transform | патчи `PortraitOrientation` и `set_buffer_transform(Normal)` в `vendor/winit` |
+| Портретный UI боком, поворот не работает | winit сам задавал content orientation и buffer transform | `OrientationBehavior=Lazy`, `Orientation=All`; winit не трогает orientation/transform |
+| Музыка встаёт на паузу после гашения экрана | держится только `displaykeepalive` | вместе с ним `cpukeepalive` в `media.rs` |
 | Запуск с иконки даёт чёрный экран | `renderer-software` на wl_shell | на устройстве `renderer-skia` + форк glutin; software только CI/хост |
 | Интерфейс вдвое мельче | Wayland отдаёт scale 1 при панели 720×1600 | `SLINT_SCALE_FACTOR=2`, отступ статус-бара `44 / scale` |
 | Клавиатура не появляется | нужен Maliit через `zwp_text_input_manager_v2` | поле в фокусе; не прятать поле внутрь `Flickable` |
