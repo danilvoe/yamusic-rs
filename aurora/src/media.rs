@@ -360,18 +360,61 @@ type KeepVoid = unsafe extern "C" fn(*mut c_void);
 type GlibIteration = unsafe extern "C" fn(*mut c_void, i32) -> i32;
 
 struct KeepAlive {
+    display: KeepHandle,
+    /// Не даёт процессору заснуть, пока играет музыка: без него система
+    /// забирает аудиоресурс после гашения экрана.
+    cpu: Option<KeepHandle>,
     _lib: Library,
     _glib: Library,
-    keepalive: *mut c_void,
+    iterate: GlibIteration,
+}
+
+/// Один объект libkeepalive: display или cpu. Освобождается до библиотеки.
+struct KeepHandle {
+    ptr: *mut c_void,
     start_fn: KeepVoid,
     stop_fn: KeepVoid,
     unref_fn: KeepVoid,
-    iterate: GlibIteration,
     started: bool,
 }
 
 // Указатели GLib/keepalive живут в потоке `platform`.
-unsafe impl Send for KeepAlive {}
+unsafe impl Send for KeepHandle {}
+
+impl KeepHandle {
+    unsafe fn load(lib: &Library, new_name: &[u8], start_name: &[u8], stop_name: &[u8], unref_name: &[u8]) -> Option<KeepHandle> {
+        let new: KeepNew = *lib.get(new_name).ok()?;
+        let start = *lib.get::<KeepVoid>(start_name).ok()?;
+        let stop = *lib.get::<KeepVoid>(stop_name).ok()?;
+        let unref = *lib.get::<KeepVoid>(unref_name).ok()?;
+        let ptr = new();
+        if ptr.is_null() {
+            return None;
+        }
+        Some(KeepHandle { ptr, start_fn: start, stop_fn: stop, unref_fn: unref, started: false })
+    }
+
+    fn start(&mut self) {
+        if !self.started {
+            unsafe { (self.start_fn)(self.ptr) };
+            self.started = true;
+        }
+    }
+
+    fn stop(&mut self) {
+        if self.started {
+            unsafe { (self.stop_fn)(self.ptr) };
+            self.started = false;
+        }
+    }
+}
+
+impl Drop for KeepHandle {
+    fn drop(&mut self) {
+        self.stop();
+        unsafe { (self.unref_fn)(self.ptr) }
+    }
+}
 
 impl KeepAlive {
     fn new() -> Option<KeepAlive> {
@@ -390,34 +433,29 @@ impl KeepAlive {
                     return None;
                 }
             };
-            let new: KeepNew = match lib.get(b"displaykeepalive_new\0") {
-                Ok(f) => *f,
-                Err(e) => {
-                    log(format!("медиа: displaykeepalive_new: {e}"));
+            let display = match KeepHandle::load(
+                &lib,
+                b"displaykeepalive_new\0",
+                b"displaykeepalive_start\0",
+                b"displaykeepalive_stop\0",
+                b"displaykeepalive_unref\0",
+            ) {
+                Some(handle) => handle,
+                None => {
+                    log("медиа: displaykeepalive недоступен");
                     return None;
                 }
             };
-            let start = match lib.get::<KeepVoid>(b"displaykeepalive_start\0") {
-                Ok(f) => *f,
-                Err(e) => {
-                    log(format!("медиа: displaykeepalive_start: {e}"));
-                    return None;
-                }
-            };
-            let stop = match lib.get::<KeepVoid>(b"displaykeepalive_stop\0") {
-                Ok(f) => *f,
-                Err(e) => {
-                    log(format!("медиа: displaykeepalive_stop: {e}"));
-                    return None;
-                }
-            };
-            let unref = match lib.get::<KeepVoid>(b"displaykeepalive_unref\0") {
-                Ok(f) => *f,
-                Err(e) => {
-                    log(format!("медиа: displaykeepalive_unref: {e}"));
-                    return None;
-                }
-            };
+            let cpu = KeepHandle::load(
+                &lib,
+                b"cpukeepalive_new\0",
+                b"cpukeepalive_start\0",
+                b"cpukeepalive_stop\0",
+                b"cpukeepalive_unref\0",
+            );
+            if cpu.is_none() {
+                log("медиа: cpukeepalive недоступен");
+            }
             let iterate = match glib.get::<GlibIteration>(b"g_main_context_iteration\0") {
                 Ok(f) => *f,
                 Err(e) => {
@@ -425,48 +463,27 @@ impl KeepAlive {
                     return None;
                 }
             };
-            let keepalive = new();
-            if keepalive.is_null() {
-                log("медиа: displaykeepalive_new вернул NULL");
-                return None;
-            }
-            Some(KeepAlive {
-                _lib: lib,
-                _glib: glib,
-                keepalive,
-                start_fn: start,
-                stop_fn: stop,
-                unref_fn: unref,
-                iterate,
-                started: false,
-            })
+            Some(KeepAlive { display, cpu, _lib: lib, _glib: glib, iterate })
         }
     }
 
     fn start(&mut self) {
-        if !self.started {
-            unsafe { (self.start_fn)(self.keepalive) };
-            self.started = true;
+        self.display.start();
+        if let Some(cpu) = &mut self.cpu {
+            cpu.start();
         }
     }
 
     fn stop(&mut self) {
-        if self.started {
-            unsafe { (self.stop_fn)(self.keepalive) };
-            self.started = false;
+        self.display.stop();
+        if let Some(cpu) = &mut self.cpu {
+            cpu.stop();
         }
     }
 
     fn tick(&mut self) {
-        if self.started {
+        if self.display.started || self.cpu.as_ref().is_some_and(|c| c.started) {
             unsafe { (self.iterate)(std::ptr::null_mut(), 0) };
         }
-    }
-}
-
-impl Drop for KeepAlive {
-    fn drop(&mut self) {
-        self.stop();
-        unsafe { (self.unref_fn)(self.keepalive) }
     }
 }
