@@ -1,33 +1,40 @@
 //! Проверка новой сборки на aurorarepos.ru при запуске.
 //!
 //! Аврора не обновляет приложения из репозитория автоматически, поэтому при
-//! старте один раз спрашиваем каталог и, если там лежит более новая пара
-//! `ver`+`release`, показываем тост и пометку в профиле. Сеть и разбор идут в
-//! фоновом потоке; недоступный каталог, ошибка HTTP или неожиданный ответ
-//! никак не показываются пользователю.
+//! старте один раз спрашиваем эндпоинт по токену и, если там лежит более новая
+//! пара `ver`+`release`, показываем тост и пометку в профиле. Сеть и разбор
+//! идут в фоновом потоке; недоступный эндпоинт, ошибка HTTP или неожиданный
+//! ответ никак не показываются пользователю.
 
 use crate::config::log;
 use crate::App;
 use serde::Deserialize;
 use slint::ComponentHandle;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::Duration;
 
-/// Каталог автора; в ответе — массив приложений с `ver` и `release`.
-const URL: &str = "https://aurorarepos.ru/api/site/author/114";
-/// Слаг приложения в каталоге: по нему находим свою строку, даже если у автора
-/// появились другие приложения.
-const SLUG: &str = "iandeks-muzyka-rs";
+/// Эндпоинт версии для этого приложения; в ответе — `data.versions` с парами
+/// `ver` и `release` по версиям ОС.
+const URL: &str = "https://aurorarepos.ru/api/token/ver/j7mWcrh97TbiolnHSvYsjyaNj7j57YuBxNFRa1j6zRyz20KpvkWInr04I28q42qp";
+/// Ключ версии ОС в ответе; приложение собирается для Авроры 5.
+const OS_KEY: &str = "aurora_5";
 
 static CHECKED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Deserialize)]
+struct Reply {
+    data: Data,
+}
+
+#[derive(Deserialize)]
+struct Data {
+    versions: HashMap<String, ReleaseItem>,
+}
+
+#[derive(Deserialize)]
 struct ReleaseItem {
-    #[serde(default)]
-    slug: String,
-    #[serde(default)]
-    name: String,
     #[serde(default, deserialize_with = "as_text")]
     ver: String,
     #[serde(default, deserialize_with = "as_text")]
@@ -76,7 +83,7 @@ pub fn check(ui: &App) {
     }
 }
 
-/// Запросить каталог и выбрать свою строку. Любая сеть/разбор — `None`:
+/// Запросить эндпоинт и взять версию для Авроры 5. Любая сеть/разбор — `None`:
 /// пользователь не должен узнать о неудачной проверке.
 fn fetch() -> Option<(String, String)> {
     let client = reqwest::blocking::Client::builder()
@@ -92,26 +99,12 @@ fn fetch() -> Option<(String, String)> {
         .ok()?
         .text()
         .ok()?;
-    let items: Vec<ReleaseItem> = serde_json::from_str(&body).ok()?;
-    let item = pick(items)?;
+    let reply: Reply = serde_json::from_str(&body).ok()?;
+    let item = reply.data.versions.get(OS_KEY)?;
     if item.ver.trim().is_empty() || item.release.trim().is_empty() {
         return None;
     }
-    Some((item.ver, item.release))
-}
-
-/// Своя строка: сначала по слагу, затем по имени, если слаг переименуют.
-fn pick(items: Vec<ReleaseItem>) -> Option<ReleaseItem> {
-    let mut by_name = None;
-    for item in items {
-        if item.slug == SLUG {
-            return Some(item);
-        }
-        if by_name.is_none() && item.name.contains("Музыка RS") {
-            by_name = Some(item);
-        }
-    }
-    by_name
+    Some((item.ver.clone(), item.release.clone()))
 }
 
 /// `true`, если удалённая пара новее локальной. Версия сравнивается по
@@ -173,7 +166,7 @@ fn parse_release(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compare_ver, is_newer, parse_release, parse_ver, pick, ReleaseItem};
+    use super::{compare_ver, is_newer, parse_release, parse_ver, Reply, OS_KEY};
     use std::cmp::Ordering;
 
     #[test]
@@ -208,31 +201,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_catalog_payload() {
-        let body = r#"[{"slug":"iandeks-muzyka-rs","name":"Яндекс Музыка RS","ver":"1.1.11","release":"86"}]"#;
-        let items: Vec<ReleaseItem> = serde_json::from_str(body).unwrap();
-        assert_eq!(items[0].ver, "1.1.11");
-        assert_eq!(items[0].release, "86");
-        // Каталог может прислать `release` числом — это не должно ломать разбор.
-        let numeric = r#"[{"slug":"iandeks-muzyka-rs","ver":"1.1.11","release":86}]"#;
-        let items: Vec<ReleaseItem> = serde_json::from_str(numeric).unwrap();
-        assert_eq!(items[0].release, "86");
+    fn parses_token_payload() {
+        let body = r#"{"success":true,"data":{"application":{"id":354,"name":"Яндекс Музыка RS","slug":"iandeks-muzyka-rs"},"versions":{"aurora_5":{"ver":"1.2.0","release":"53","rpm64":"/download/aarch64.rpm"}}}}"#;
+        let reply: Reply = serde_json::from_str(body).unwrap();
+        let item = reply.data.versions.get(OS_KEY).unwrap();
+        assert_eq!(item.ver, "1.2.0");
+        assert_eq!(item.release, "53");
     }
 
     #[test]
-    fn picks_own_application_by_slug() {
-        let item = |slug: &str, name: &str| ReleaseItem {
-            slug: slug.to_string(),
-            name: name.to_string(),
-            ver: "1.0".to_string(),
-            release: "1".to_string(),
-        };
-        let items = vec![
-            item("other", "Другое приложение"),
-            item("iandeks-muzyka-rs", "Яндекс Музыка RS"),
-        ];
-        assert_eq!(pick(items).unwrap().slug, "iandeks-muzyka-rs");
-        let renamed = vec![item("renamed", "Яндекс Музыка RS")];
-        assert_eq!(pick(renamed).unwrap().slug, "renamed");
+    fn accepts_numeric_release_and_ignores_unknown_os_keys() {
+        let numeric = r#"{"data":{"versions":{"aurora_5":{"ver":"1.2.0","release":54},"aurora_6":{"ver":"9.0","release":"1"}}}}"#;
+        let reply: Reply = serde_json::from_str(numeric).unwrap();
+        assert_eq!(reply.data.versions.get(OS_KEY).unwrap().release, "54");
     }
 }
