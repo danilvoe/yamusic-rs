@@ -38,6 +38,7 @@
 | `secret.rs` | Sailjail уже изолирует `config.json`; `seal()` возвращает `None`, токен лежит в файле с правами 0600 |
 | `output.rs` | В образе нет `libasound_module_pcm_pulse.so`, поэтому вместо cpal/ALSA — `libpulse-simple` через dlopen; `player.rs` видит тот же `Output` |
 | `media.rs` | Вместо Android MediaService: запускает общий `src/platform/mpris.rs`, `libaudioresource`, `libkeepalive-glib` |
+| `update.rs` | Проверка новой сборки в каталоге aurorarepos: в апстриме обновлялки для Авроры нет |
 | `ui/` | Мобильный UI на базе `android/ui`; перенос — фаза 2 |
 
 ## Реестр отличий
@@ -68,6 +69,7 @@
 | `output.rs` | `aurora/src` | PulseAudio через `libpulse-simple` | `платформенное` |
 | `media.rs` | `aurora/src` | MPRIS, audioresource, keepalive | `платформенное` |
 | `session.rs` | `aurora/src` | продление токена и возврат на вход | `платформенное` |
+| Проверка новой сборки | `aurora/src/update.rs` | раз в запуск сравнивает `ver`+`release` из aurorarepos и показывает тост/пометку в профиле | `аналога нет` |
 | `clipboard.rs` | `aurora/src` | `wl_data_device` вместо arboard | `платформенное` |
 | `ui/` | `aurora/ui` | мобильный UI на Slint | `аналога нет` |
 | Патчи winit | `aurora/vendor/winit` | wl_shell, Maliit и статус-бар; ориентацией управляет композитор; окно-обложка (`set_transient`, `CATEGORY=cover`, `WINID`, `__winref`) | `аналога нет (форк)` |

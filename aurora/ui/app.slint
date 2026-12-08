@@ -1624,6 +1624,8 @@ component SectionMore inherits Rectangle {
 
 component ProfilePage inherits Rectangle {
     in property <string> version;
+    // Непусто, если в каталоге нашлась более новая сборка: «1.2.1-3».
+    in property <string> update: "";
     // 0 — высокое, 1 — оптимальное, 2 — экономное.
     in property <int> quality: 0;
     in property <bool> crossfade: false;
@@ -1892,6 +1894,12 @@ component ProfilePage inherits Rectangle {
                     text: "Версия " + root.version;
                     color: Theme.sub;
                     font-size: 12px;
+                }
+                if root.update != "" : Text {
+                    text: "Доступна новая сборка " + root.update;
+                    color: Theme.accent;
+                    font-size: 12px;
+                    wrap: word-wrap;
                 }
 
                 SettingsHeading { label: "О приложении"; }
@@ -4290,6 +4298,8 @@ export component App inherits Window {
     in-out property <bool> logged-in: false;
     in-out property <bool> player-open: false;
     in-out property <string> version: "1.1.9";
+    // Новая сборка из aurorarepos: пусто, пока проверка не нашла обновление.
+    in-out property <string> update: "";
     in-out property <string> search-query: "";
     in-out property <[Row]> search-rows;
     in-out property <bool> search-loading: false;
@@ -4510,6 +4520,7 @@ export component App inherits Window {
                 }
                 if root.logged-in && root.tab == 3: ProfilePage {
                     version: root.version;
+                    update: root.update;
                     quality: root.quality-index;
                     crossfade: root.crossfade-on;
                     crossfade-len: root.crossfade-len;

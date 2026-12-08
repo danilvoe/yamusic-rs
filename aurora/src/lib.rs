@@ -47,6 +47,7 @@ mod secret;
 mod sys;
 mod tone;
 mod track_menu;
+mod update;
 mod wave_tune;
 
 use config::log;
@@ -624,6 +625,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     intents::start(app_id.clone());
     // Версия с номером сборки из spec: «1.1.9-72».
     ui.set_version(format!("{}-{}", env!("CARGO_PKG_VERSION"), env!("APP_BUILD")).into());
+    // Каталог aurorarepos проверяем один раз за запуск: если там новее пара
+    // `ver`+`release`, показываем тост и пометку в профиле. Сбой сети молчит.
+    update::check(&ui);
     // На реальном устройстве окно рисуется под системным статус-баром.
     // На эмуляторе системной панели нет, оставляем 0. Панель занимает 44
     // физических пикселя, а Slint работает в логических: делим на scale.
