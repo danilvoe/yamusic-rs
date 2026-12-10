@@ -70,6 +70,7 @@
 | `media.rs` | `aurora/src` | MPRIS, audioresource, keepalive | `платформенное` |
 | `session.rs` | `aurora/src` | продление токена и возврат на вход | `платформенное` |
 | Проверка новой сборки | `aurora/src/update.rs` | раз в запуск сравнивает `ver`+`release` из aurorarepos и показывает тост/пометку в профиле | `аналога нет` |
+| Правовая информация | `aurora/ui/app.slint` | экран со ссылками на документы Яндекса, GPL-3.0 и `THIRD_PARTY.md` | `аналога нет (мобильный UI)` |
 | `clipboard.rs` | `aurora/src` | `wl_data_device` вместо arboard | `платформенное` |
 | `ui/` | `aurora/ui` | мобильный UI на Slint | `аналога нет` |
 | Патчи winit | `aurora/vendor/winit` | wl_shell, Maliit и статус-бар; ориентацией управляет композитор; окно-обложка (`set_transient`, `CATEGORY=cover`, `WINID`, `__winref`) | `аналога нет (форк)` |

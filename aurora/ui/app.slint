@@ -1603,6 +1603,130 @@ component ProfileButton inherits Rectangle {
     }
 }
 
+/// Правовая информация: документы сервиса, лицензия проекта и данные.
+/// Отдельный экран поверх профиля, чтобы не раздувать страницу настроек.
+component LegalPage inherits Rectangle {
+    callback back();
+
+    background: Theme.bg;
+
+    // Слой непрозрачный: пустые тапы не должны попадать на профиль под ним.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: Chrome.top-inset + 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            height: 44px;
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 96px;
+                height: 40px;
+                border-radius: 20px;
+                background: legal-back-ta.pressed ? Theme.pressed : Theme.card;
+                Text {
+                    text: "‹  Назад";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                legal-back-ta := TouchArea {
+                    clicked => { root.back(); }
+                }
+            }
+            Text {
+                x: 104px;
+                width: parent.width - 104px;
+                height: parent.height;
+                text: "Правовая информация";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height;
+
+            body := VerticalLayout {
+                width: parent.width;
+                spacing: 10px;
+                padding-bottom: 24px;
+
+                SettingsHeading { label: "Документы сервиса"; }
+                ProfileButton {
+                    label: "Пользовательское соглашение";
+                    clicked => { Profile.open-link("https://yandex.ru/legal/music_mobile_agreement/"); }
+                }
+                ProfileButton {
+                    label: "Политика конфиденциальности";
+                    clicked => { Profile.open-link("https://yandex.ru/legal/confidential/"); }
+                }
+                ProfileButton {
+                    label: "Правила рекомендаций";
+                    clicked => { Profile.open-link("https://music.yandex.ru/legal/recommendations/ru/#music"); }
+                }
+                ProfileButton {
+                    label: "Правообладателям";
+                    clicked => { Profile.open-link("https://yandex.ru/support/music/performers-and-copyright-holders.html"); }
+                }
+                ProfileButton {
+                    label: "Справка";
+                    clicked => { Profile.open-link("https://yandex.ru/support/music/index.html"); }
+                }
+
+                SettingsHeading { label: "Лицензии проекта"; }
+                ProfileButton {
+                    label: "Исходный код (GPL-3.0)";
+                    clicked => { Profile.open-link("https://github.com/danilvoe/yamusic-rs"); }
+                }
+                ProfileButton {
+                    label: "Сторонние компоненты";
+                    clicked => { Profile.open-link("https://github.com/danilvoe/yamusic-rs/blob/aurora/aurora/THIRD_PARTY.md"); }
+                }
+
+                SettingsHeading { label: "Данные и конфиденциальность"; }
+                Text {
+                    text: "Приложение не содержит рекламы и аналитических SDK. Токен входа, настройки, журнал и скачанные треки хранятся только на устройстве. Запросы к сервису идут напрямую на серверы Яндекса. При проверке обновлений приложение обращается к каталогу aurorarepos.ru; данные аккаунта и содержимое коллекции туда не передаются.";
+                    color: Theme.sub;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Сервис Яндекс Музыка может содержать информацию, не предназначенную для несовершеннолетних.";
+                    color: Theme.sub;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Неофициальный клиент. Не связан с ООО «Яндекс». «Яндекс Музыка» — товарный знак правообладателя. Приложение не предоставляет лицензию на музыку, обложки и тексты.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
 /// Маленькая кнопка «Все» рядом с заголовком раздела.
 component SectionMore inherits Rectangle {
     in property <string> label: "Все";
@@ -1655,6 +1779,7 @@ component ProfilePage inherits Rectangle {
     callback open-playlists();
     callback open-history();
     callback open-downloads();
+    callback open-legal();
 
     VerticalLayout {
         padding-left: 18px;
@@ -1922,6 +2047,10 @@ component ProfilePage inherits Rectangle {
                 ProfileButton {
                     label: "Сообщить о проблеме";
                     clicked => { Profile.open-link("https://github.com/danilvoe/yamusic-rs/issues"); }
+                }
+                ProfileButton {
+                    label: "Правовая информация";
+                    clicked => { root.open-legal(); }
                 }
                 Text {
                     text: "Неофициальный клиент. Не связан с ООО «Яндекс».";
@@ -4370,6 +4499,8 @@ export component App inherits Window {
     in-out property <bool> playlists-open: false;
     // Скачанные треки: отдельный экран поверх профиля.
     in-out property <bool> downloads-open: false;
+    // Правовая информация: отдельный экран поверх профиля.
+    in-out property <bool> legal-open: false;
     in-out property <string> login-code;
     in-out property <string> login-hint: "Получаем код…";
     // Настройки профиля. Индекс качества совпадает с `Config`:
@@ -4582,6 +4713,7 @@ export component App inherits Window {
                         root.downloads-open = true;
                         Offline.retry();
                     }
+                    open-legal => { root.legal-open = true; }
                     logout => {
                         Now.lyrics-open = false;
                         Now.timer-open = false;
@@ -4592,6 +4724,7 @@ export component App inherits Window {
                         root.history-open = false;
                         root.playlists-open = false;
                         root.downloads-open = false;
+                        root.legal-open = false;
                         root.player-open = false;
                         root.logout();
                     }
@@ -4752,6 +4885,14 @@ export component App inherits Window {
             retry => { Offline.retry(); }
             play(index) => { Offline.play(index); }
             menu(index) => { Offline.menu(index); }
+        }
+
+        // Правовая информация: отдельный экран поверх профиля, ниже страницы
+        // исполнителя и шторки действий.
+        if root.logged-in && root.tab == 3 && root.legal-open: LegalPage {
+            width: parent.width;
+            height: parent.height;
+            back => { root.legal-open = false; }
         }
 
         // Страница исполнителя — самый верхний слой: перекрывает контент,

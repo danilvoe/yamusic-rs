@@ -447,6 +447,7 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     ui.set_history_open(false);
     ui.set_playlists_open(false);
     ui.set_downloads_open(false);
+    ui.set_legal_open(false);
     netretry::clear();
     {
         let downloads = ui.global::<Downloads>();
@@ -960,6 +961,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.set_history_open(false);
             ui.set_playlists_open(false);
             ui.set_downloads_open(false);
+            ui.set_legal_open(false);
             ui.set_tab(tab.clamp(0, 3));
             if ui.get_tab() == 1 {
                 collection::ensure_loaded();

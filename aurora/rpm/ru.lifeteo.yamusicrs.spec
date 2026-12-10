@@ -6,7 +6,7 @@
 Name:       ru.lifeteo.yamusicrs
 Summary:    Неофициальный клиент Яндекс Музыки для ОС Аврора
 Version:    1.2.1
-Release:    55
+Release:    59
 License:    GPL-3.0-only
 URL:        https://github.com/danilvoe/yamusic-rs
 Group:      Applications/Multimedia
@@ -40,6 +40,14 @@ install -m 0755 %{aurora_root}/bin/%{_target_cpu}/yamusic-rs %{buildroot}%{_bind
 install -d %{buildroot}%{_datadir}/applications
 install -m 0644 %{aurora_root}/rpm/applications/%{name}.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
 
+# Текст GPL и перечень сторонних компонентов: требование GPL-3.0 и
+# уведомлений Apache-2.0/MIT/BSD. Валидатор Авроры не разрешает
+# /usr/share/doc и /usr/share/licenses, поэтому кладём файлы в каталог
+# приложения — он уже разрешён (там же rpath для lib).
+install -d %{buildroot}%{_datadir}/%{name}
+install -m 0644 %{aurora_root}/../LICENSE %{buildroot}%{_datadir}/%{name}/LICENSE
+install -m 0644 %{aurora_root}/THIRD_PARTY.md %{buildroot}%{_datadir}/%{name}/THIRD_PARTY.md
+
 for size in 86x86 108x108 128x128 172x172; do
     install -d %{buildroot}%{_datadir}/icons/hicolor/$size/apps
     install -m 0644 %{aurora_root}/rpm/icons/$size/%{name}.png %{buildroot}%{_datadir}/icons/hicolor/$size/apps/%{name}.png
@@ -57,5 +65,8 @@ done
 %defattr(644,root,root,-)
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
+%dir %{_datadir}/%{name}
+%license %{_datadir}/%{name}/LICENSE
+%doc %{_datadir}/%{name}/THIRD_PARTY.md
 # /manifest.json не упаковывается: на 5.1 валидатор его не допускает,
 # а отсутствие манифеста разрешено на всех версиях.
