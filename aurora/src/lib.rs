@@ -241,6 +241,9 @@ fn sync_now(ui: &App, player: &Player) {
         log(format!("плеер: playing={}", s.playing));
     }
     now.set_playing(s.playing);
+    // Пауза по воле слушателя: при загрузке следующего трека `playing` тоже
+    // false, но показывать «На паузе» нельзя.
+    now.set_user_paused(s.paused);
     now.set_loading(s.loading);
     now.set_has_track(s.track.is_some());
     now.set_spoken(s.track.as_ref().is_some_and(is_spoken));
@@ -315,6 +318,7 @@ fn sync_now(ui: &App, player: &Player) {
         Some(track) => {
             now.set_title(track.title.clone().into());
             now.set_artists(track.artists.clone().into());
+            now.set_version(track.version.clone().into());
             now.set_artist_id(
                 track
                     .artist_list
@@ -401,6 +405,7 @@ fn sync_now(ui: &App, player: &Player) {
             if had {
                 now.set_title("Ничего не играет".into());
                 now.set_artists("".into());
+                now.set_version("".into());
                 now.set_artist_id("".into());
                 now.set_cover(Image::default());
             }
@@ -1073,6 +1078,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_track_menu_action(|id| track_menu::action(&id));
     ui.on_close_playlist_picker(track_menu::close_playlists);
     ui.on_pick_playlist(track_menu::pick_playlist);
+    ui.on_create_playlist(track_menu::create_playlist);
     ui.global::<Now>().on_queue_menu(track_menu::open_queue);
     ui.on_home_activate(home::activate);
     ui.on_home_retry(home::retry);

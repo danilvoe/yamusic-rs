@@ -383,6 +383,69 @@ pub fn pick_playlist(index: i32) {
     }
 }
 
+/// Название нового плейлиста по умолчанию — как в ванильном меню.
+const NEW_PLAYLIST_TITLE: &str = "Новый плейлист";
+
+/// Имя для тоста: пустой ответ сервера подменяем названием по умолчанию.
+fn created_title(title: &str) -> &str {
+    let title = title.trim();
+    if title.is_empty() { NEW_PLAYLIST_TITLE } else { title }
+}
+
+/// «Создать плейлист»: новый плейлист с текущим треком. Шторки закрываются
+/// сразу, итог виден по тосту.
+pub fn create_playlist() {
+    let snap = ST.with(|s| {
+        let mut slot = s.borrow_mut();
+        let st = slot.as_mut()?;
+        let track = st.track.clone()?;
+        let uid = st.player.state().uid.trim().to_string();
+        let api = crate::current_api()?;
+        // Список плейлистов больше не нужен: старый ответ загрузки не должен
+        // перерисовать выбор после создания.
+        st.seq = next_seq();
+        st.playlists.clear();
+        st.has.clear();
+        Some((st.ui.clone(), track, uid, api))
+    });
+    let Some((weak, track, uid, api)) = snap else { return };
+    let Some(ui) = weak.upgrade() else { return };
+    // Закрываем выбор плейлиста, иначе повторное нажатие запустит второй поток.
+    ui.set_playlist_picker_open(false);
+    if uid.is_empty() {
+        crate::show_toast(&ui, "Подключаемся к аккаунту, попробуйте ещё раз");
+        return;
+    }
+    log(format!("плейлисты: создаём для «{}»", track.title));
+
+    let spawned = std::thread::Builder::new().name("playlist-create".into()).spawn(move || {
+        let res = (|| {
+            let pl = api.create_playlist(&uid, NEW_PLAYLIST_TITLE)?;
+            api.add_to_playlist(&uid, &pl.kind, std::slice::from_ref(&track))?;
+            Ok::<_, String>(pl)
+        })();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            match res {
+                Ok(pl) => {
+                    let title = created_title(&pl.title);
+                    log(format!("плейлисты: создан «{title}»"));
+                    crate::show_toast(&ui, &format!("Создан плейлист «{title}»"));
+                }
+                Err(e) => {
+                    log(format!("плейлисты: не удалось создать: {e}"));
+                    crate::session::note_error(&e);
+                    crate::show_toast(&ui, "Не удалось создать плейлист");
+                }
+            }
+        });
+    });
+    if let Err(e) = spawned {
+        log(format!("плейлисты: поток создания не запустился: {e}"));
+        crate::show_toast(&ui, "Не удалось создать плейлист");
+    }
+}
+
 /// Закрыть шторку.
 pub fn close() {
     let weak = ST.with(|s| s.borrow().as_ref().map(|st| st.ui.clone()));
@@ -414,5 +477,17 @@ pub fn clear() {
         ui.set_track_menu_open(false);
         ui.set_playlist_picker_open(false);
         ui.set_playlist_picker_rows(ModelRc::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn created_title_falls_back_to_default() {
+        assert!(!NEW_PLAYLIST_TITLE.trim().is_empty());
+        assert_eq!(created_title("  "), NEW_PLAYLIST_TITLE);
+        assert_eq!(created_title(" Дорога "), "Дорога");
     }
 }

@@ -142,6 +142,8 @@ export global Offline {
 export global Now {
     in-out property <string> title: "Ничего не играет";
     in-out property <string> artists: "";
+    // Версия трека («Remix», «Live»): официальное приложение пишет её серым.
+    in-out property <string> version: "";
     // id первого исполнителя играющего трека: тап в «Моей волне» открывает его.
     in-out property <string> artist-id: "";
     in-out property <image> cover;
@@ -162,6 +164,8 @@ export global Now {
     // Нажали «Мою волну», но новый трек ещё не пришёл.
     in-out property <bool> wave-starting: false;
     in-out property <bool> playing: false;
+    // Пауза по воле слушателя: во время загрузки следующего трека false.
+    in-out property <bool> user-paused: false;
     in-out property <bool> loading: false;
     in-out property <float> progress: 0.0;
     in-out property <string> position-text: "0:00";
@@ -501,7 +505,9 @@ component HomePage inherits Rectangle {
             text: Now.wave-starting
                 ? "Включаем «Мою волну»…"
                 : Now.has-track
-                    ? (Now.playing ? "Играет: " : "На паузе: ") + Now.title
+                    ? Now.loading && !Now.user-paused
+                        ? "Загружаем трек…"
+                        : (Now.playing ? "Играет: " : "На паузе: ") + Now.title
                     : Now.loading
                         ? "Загружаем трек…"
                         : Now.status == "" ? "Нажмите «Моя волна», чтобы начать." : Now.status;
@@ -2787,6 +2793,14 @@ component PlayerOverlay inherits Rectangle {
             overflow: elide;
             vertical-stretch: 0;
         }
+        if Now.version != "": Text {
+            text: Now.version;
+            color: Theme.sub;
+            font-size: 13px;
+            horizontal-alignment: center;
+            overflow: elide;
+            vertical-stretch: 0;
+        }
 
         // Пустое место между треком и управлением: кнопки остаются внизу.
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -4110,6 +4124,8 @@ component PlaylistPickerSheet inherits Rectangle {
     in property <[PlaylistRow]> rows;
     callback close();
     callback pick(int);
+    /// «Создать плейлист»: новый список с текущим треком.
+    callback create();
 
     background: Theme.bg;
 
@@ -4168,6 +4184,31 @@ component PlaylistPickerSheet inherits Rectangle {
             color: Theme.sub;
             font-size: 12px;
             wrap: word-wrap;
+        }
+        // Новый плейлист создаётся с текущим треком, как «Создать плейлист»
+        // первым пунктом подменю в официальном клиенте.
+        Rectangle {
+            height: 56px;
+            border-radius: 12px;
+            background: create-ta.pressed ? Theme.pressed : Theme.card;
+
+            Text {
+                x: 16px;
+                width: parent.width - 32px;
+                height: parent.height;
+                text: "+  Создать плейлист";
+                color: Theme.accent;
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            create-ta := TouchArea {
+                width: parent.width;
+                height: parent.height;
+                enabled: !root.loading;
+                clicked => { root.create(); }
+            }
         }
         if root.loading: Text {
             text: "Загружаем плейлисты…";
@@ -4436,6 +4477,7 @@ export component App inherits Window {
     callback track-menu-action(string);
     callback close-playlist-picker();
     callback pick-playlist(int);
+    callback create-playlist();
     callback artist-back();
     callback artist-view-back();
     callback artist-play-all();
@@ -4770,6 +4812,7 @@ export component App inherits Window {
             rows: root.playlist-picker-rows;
             close => { root.close-playlist-picker(); }
             pick(index) => { root.pick-playlist(index); }
+            create => { root.create-playlist(); }
         }
 
         // Короткое сообщение поверх всего: итог скачивания, ошибки действий.
