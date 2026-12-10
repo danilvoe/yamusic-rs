@@ -2093,10 +2093,28 @@ audioresource/keepalive, звук и вход проверены на реаль
   файл ещё не был в `origin/aurora`.
 - Проверки: `cargo check`, `cargo clippy … -D warnings`, `cargo test
   --release …` — 47 тестов, 0 падений. `rpm-validator` на 59 — без ошибок.
-- Не проверено: armv7hl, длительная работа, остальные сценарии регресса.
+- Не проверено: armv7hl на устройстве, длительная работа, остальные сценарии
+  регресса.
 - Остатки: скриншоты T1 удалены; тестовые файлы не создавались; устройство
   оставлено с 1.2.1-59, приложение — на главной. Коммит `dc0292d`, ветка
   `aurora` отправлена в `origin`; ссылка на `THIRD_PARTY.md` проверена после
   пуша.
 - Откат: RPM `1.2.1-55` в `aurora/bin/aarch64/` (sha256
   `378a15034cbbdcbe25d7eb0e5354efafa390c79909c8888383bc2fcff94a736c`).
+
+### Журнал (2026-12-10, релиз 1.2.1-59 и changelog)
+
+- `aurora/CHANGELOG.md`: добавлен выпуск `1.2.1-59 (aarch64 и armv7hl)` —
+  правовая информация, лицензии и проверка aarch64 на T1.
+- aarch64: проверенный RPM `ru.lifeteo.yamusicrs-1.2.1-59.aarch64.rpm`
+  скопирован в `aurora/bin/aarch64/`, sha256
+  `3bc2055386f67962cf5dd52eea0be0fb2811cd5950288222bfe63c86f5c92b26`.
+- armv7hl: `./build.sh armv7hl` — RPM
+  `ru.lifeteo.yamusicrs-1.2.1-59.armv7hl.rpm`, подпись и
+  `rpm-validator -p regular` без ошибок; файл в `aurora/bin/armv7hl/`,
+  sha256 `aa3a1bbb404eaedf4f40caf26ad654a10367bce25529dc8381f06fe23774c865`,
+  бинарник `369806f7209572217d008cebafd6cda1601d696c6528a697e1e5ed778513c976`.
+  На устройстве не проверялся.
+- Коммит `0724ef9` (`Аврора: changelog 1.2.1-59`); аннотированный тег
+  `aurora-v1.2.1-r59` создан и отправлен в `origin`; ветка `aurora`
+  отправлена (`59ef74c..0724ef9`).
