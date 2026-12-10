@@ -312,6 +312,56 @@ fn card_action(api: &Arc<Api>, player: &Player, ui: &App, card: &LCard) {
         });
         return;
     }
+    // Карточка трека: `track:<id>` — один трек, `track:<id>:<альбом>` — альбом
+    // с этого трека. Раньше такие карточки не открывались вовсе.
+    if let Some(rest) = target.strip_prefix("track:") {
+        let (id, album) = rest.split_once(':').unwrap_or((rest, ""));
+        if id.is_empty() {
+            log(format!("домашний блок: плохой трек «{target}»"));
+            return;
+        }
+        let api = api.clone();
+        let player = player.clone();
+        let id = id.to_string();
+        let album = album.to_string();
+        let title = card.title.clone();
+        spawn_job("home-track", move || {
+            let track = match api.tracks(std::slice::from_ref(&id)) {
+                Ok(tracks) => tracks.into_iter().next(),
+                Err(e) => {
+                    log(format!("домашний блок: трек не загрузился: {e}"));
+                    return;
+                }
+            };
+            if album.is_empty() {
+                let Some(track) = track else {
+                    log(format!("домашний блок: трек «{id}» не найден"));
+                    return;
+                };
+                let source = Source::List {
+                    kind: ListKind::Tracks,
+                    id: "track-card".into(),
+                    title: track.title.clone(),
+                };
+                play_list(&player, source, vec![track], 0);
+                return;
+            }
+            match api.album(&album) {
+                Ok((_, tracks)) => {
+                    // Трека в альбоме может уже не быть: тогда играем с начала,
+                    // как обычная карточка альбома.
+                    let start = track
+                        .as_ref()
+                        .and_then(|t| tracks.iter().position(|x| x.id == t.id))
+                        .unwrap_or(0);
+                    let source = Source::List { kind: ListKind::Album, id: album, title };
+                    play_list(&player, source, tracks, start);
+                }
+                Err(e) => log(format!("домашний блок: альбом не открылся: {e}")),
+            }
+        });
+        return;
+    }
     if let Some(id) = target.strip_prefix("artist:") {
         if id.is_empty() {
             log(format!("домашний блок: плохой исполнитель «{target}»"));

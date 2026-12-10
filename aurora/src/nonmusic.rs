@@ -100,6 +100,13 @@ pub(crate) fn web_page(target: &str) -> Option<String> {
     }
 }
 
+/// Цель карточки-трека `track:<id>[:<альбом>]` → `(id, альбом)`. Альбом пустой,
+/// если сервер прислал трек без него. Не карточка трека — `None`.
+fn track_parts(target: &str) -> Option<(&str, &str)> {
+    let rest = target.strip_prefix("track:")?;
+    Some(rest.split_once(':').unwrap_or((rest, "")))
+}
+
 const SKELETON: &str = "/landing/skeleton/non_music?showWizard=false";
 /// Блоков на экране: длинный лендинг на телефоне не нужен.
 const BLOCKS_CAP: usize = 10;
@@ -443,6 +450,23 @@ fn card_action(api: &Api, player: &Player, ui: &App, card: &LCard) {
         close();
         ui.set_tab(1);
         crate::collection::open_album(&id, &title);
+        return;
+    }
+    // Карточка трека: своего экрана трека у порта нет, поэтому ведём себя как
+    // карточка альбома — открываем альбом, из которого этот трек.
+    if let Some((id, album)) = track_parts(target) {
+        if id.is_empty() {
+            log(format!("книги и подкасты: плохой трек «{target}»"));
+            return;
+        }
+        if album.is_empty() {
+            log(format!("книги и подкасты: карточка трека без альбома не поддержана («{}»)", card.title));
+            return;
+        }
+        let (album, title) = (album.to_string(), card.title.clone());
+        close();
+        ui.set_tab(1);
+        crate::collection::open_album(&album, &title);
         return;
     }
     if let Some(id) = target.strip_prefix("artist:") {
@@ -834,7 +858,7 @@ fn show_error(ui: &App, message: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{block_title, build_feed, is_bookshelf_url, lcard, liked_cards, web_page, Action, Section, Shelf};
+    use super::{block_title, build_feed, is_bookshelf_url, lcard, liked_cards, track_parts, web_page, Action, Section, Shelf};
     use crate::api;
     use crate::landing::{BlockDef, LCard};
 
@@ -873,6 +897,16 @@ mod tests {
         assert_eq!(Shelf::from_target("shelf"), Some(Shelf::Liked));
         assert_eq!(Shelf::from_target("album:1"), None);
         assert_eq!(Shelf::from_target(""), None);
+    }
+
+    #[test]
+    fn track_targets_split_id_and_album() {
+        assert_eq!(track_parts("track:123:456"), Some(("123", "456")));
+        assert_eq!(track_parts("track:123"), Some(("123", "")));
+        assert_eq!(track_parts("track::456"), Some(("", "456")));
+        assert_eq!(track_parts("track:"), Some(("", "")));
+        assert_eq!(track_parts("album:123"), None);
+        assert_eq!(track_parts(""), None);
     }
 
     #[test]
