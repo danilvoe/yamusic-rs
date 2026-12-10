@@ -32,7 +32,7 @@ impl Ctx {
     pub(in crate::gui) fn open_lyrics(self: &Rc<Self>, t: Track) {
         let ui = self.ui();
         let d = ui.global::<Dialogs>();
-        let title = if t.version.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.version) };
+        let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
         d.set_lyrics_title(title.into());
         d.set_lyrics_artists(t.artists.clone().into());
         d.set_lyrics_text(SharedString::new());
