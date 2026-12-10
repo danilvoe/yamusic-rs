@@ -72,6 +72,16 @@ pub fn ensure_started(ui: &App) {
     log("обложка: системная карточка создана");
 }
 
+/// Убрать окно-обложку: приложение завершается, карточка композитору не нужна.
+pub fn clear() {
+    COVER.with(|c| {
+        if c.borrow().is_some() {
+            *c.borrow_mut() = None;
+            log("обложка: окно закрыто");
+        }
+    });
+}
+
 /// Перенести текущее состояние плеера в окно-обложку.
 pub fn sync(ui: &App) {
     let now = ui.global::<crate::Now>();

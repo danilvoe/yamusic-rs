@@ -905,7 +905,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // показать окно; без этого оно остаётся свёрнутым или чёрным.
             if intents::take_restart() {
                 log("интенты: Start — поднимаю окно");
-                let _ = ui.show();
+                if let Err(err) = ui.show() {
+                    log(format!("интенты: окно не поднялось: {err}"));
+                }
                 ui.window().set_fullscreen(true);
                 ui.window().request_redraw();
             }
@@ -1348,9 +1350,46 @@ pub fn run() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Закрытие окна из переключателя задач: композитор присылает
+    // qt_extended_surface::Close, а Slint по умолчанию только скрывает окно.
+    // Процесс после этого живёт: MPRIS и аудиоресурс остаются на месте, а
+    // повторный запуск попадает в уже работающий экземпляр и окно не
+    // поднимается. Поэтому завершаемся штатно, а позицию сохраняем ещё до
+    // выхода из цикла: на T1 система снимает процесс раньше, чем истекают
+    // три секунды player.leave(). Ждём не дольше SAVE_TIMEOUT и пишем в
+    // журнал, успели ли.
+    const SAVE_TIMEOUT: Duration = Duration::from_millis(1200);
+    let saved = Rc::new(RefCell::new(false));
+    {
+        let player = player.clone();
+        let saved = saved.clone();
+        ui.window().on_close_requested(move || {
+            log("закрытие: запрос композитора — завершаем работу");
+            if player.state().playing {
+                player.send(Cmd::PlayPause);
+            }
+            let (done, wait) = std::sync::mpsc::channel();
+            player.send(Cmd::Leave(done));
+            match wait.recv_timeout(SAVE_TIMEOUT) {
+                Ok(()) => log("закрытие: позиция сохранена"),
+                Err(_) => log("закрытие: позиция не сохранилась за отведённое время"),
+            }
+            *saved.borrow_mut() = true;
+            if let Err(err) = slint::quit_event_loop() {
+                log(format!("закрытие: quit_event_loop: {err}"));
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
     let result = ui.run();
-    // Дать Ynison записать позицию: не дольше трёх секунд.
-    player.leave();
+    // Окно-обложка при выходе больше не нужно.
+    cover::clear();
+    // Если выход был не через композитор (или обработчик не успел),
+    // сохраняем позицию штатным путём: не дольше трёх секунд.
+    if !*saved.borrow() {
+        player.leave();
+    }
     log("aurora: ui.run() завершился");
     result
 }

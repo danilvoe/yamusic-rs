@@ -82,6 +82,16 @@ Platform SDK (`$PSDK_DIR`), а не хостовый `rpmbuild`: ALT-сборк�
 по умолчанию — `~/AuroraProject/regular_key.pem` и `regular_cert.pem`,
 переопределяются через `AURORA_KEY`/`AURORA_CERT`.
 
+Внимание: тестовый `regular`-сертификат (CN «Noname developer…») принимается не
+на всех образах. На MVK-T2101 (Aurora 5.1.6.110) его Key ID `1d8521d0…` лежит
+в `[revoke-on-bind]` файла `/etc/keys/packages/revocation.conf`, и APM отвечает
+`BadPackageSignature`; на TrustPhone T1 (Aurora 5.2.2.110) тот же сертификат
+ставится. Для MVK подписывать нужно сертификатом разработчика
+(`~/AuroraProject/sign/key.pem` и `lifteo-csr-cert.pem`, CN `lifeteo.ru`); ключ
+зашифрован, пароль передаётся через `KEY_PASSPHRASE`. Проверять, какой
+сертификат попал в пакет, по `rpmsign-external dump <rpm>`, а не по факту
+сообщения `Signed`.
+
 Для aarch64 первый прогон собирает Skia из исходников (~15–20 минут). Кросс-
 артефакты кладутся в `target-cross-<arch>`, отдельно от нативных `target/`:
 host-бинарники, собранные в контейнере со старой glibc, нельзя переиспользовать
