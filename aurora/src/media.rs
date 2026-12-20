@@ -24,10 +24,6 @@ use std::time::{Duration, Instant};
 /// получить `available=false`, и трек встанет на паузу через несколько секунд.
 const RESOURCE_HOLD: Duration = Duration::from_secs(3);
 
-/// Плеер что-то изменил. MPRIS сам опрашивает состояние раз в 500 мс, а
-/// системные ресурсы — раз в 400 мс; отдельный сигнал не нужен.
-pub fn changed() {}
-
 /// Ручное воспроизведение вне `Player` (тестовый MP3): пока флаг стоит,
 /// платформенный поток держит аудиоресурс и экран, как при обычной музыке.
 static MANUAL_PLAYING: AtomicBool = AtomicBool::new(false);

@@ -122,12 +122,6 @@ pub fn cancel() {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Идёт ли скачивание: UI может не запускать второе.
-#[allow(dead_code)] // Пригодится экрану загрузок, пока вызывающий код не подключён.
-pub fn busy() -> bool {
-    BUSY.load(Ordering::SeqCst)
-}
-
 /// Строка прогресса: сколько треков уже обработано из всего списка.
 fn progress_text(done: usize, total: usize) -> String {
     format!("Скачано {done} из {total}")

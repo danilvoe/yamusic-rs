@@ -4,3 +4,4 @@ bin/
 .cross/
 .rpmbuild*/
 .rpmtmp/
+%{_tmpdir}/

@@ -4,8 +4,6 @@
 //! `DeviceInfo` подключим на этапе 0.9, когда понадобится точная песочница и
 //! модель устройства для имени в аккаунте Яндекса.
 
-#![allow(dead_code)]
-
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -84,22 +82,6 @@ pub fn data_base() -> PathBuf {
     xdg_base("XDG_DATA_HOME", ".local/share").join(ORG).join(APP)
 }
 
-fn user_dir(name: &str) -> Option<PathBuf> {
-    let dirs = std::fs::read_to_string(xdg_base("XDG_CONFIG_HOME", ".config").join("user-dirs.dirs")).ok()?;
-    let value = dirs.lines().find_map(|line| line.strip_prefix(&format!("XDG_{name}_DIR=")))?;
-    let value = value.trim().trim_matches('"').replace("$HOME", &home().to_string_lossy());
-    let path = PathBuf::from(value);
-    path.is_absolute().then_some(path)
-}
-
-/// Общая папка «Музыка» из user-dirs.dirs; на Авроре это обычно ~/Music.
-pub fn music_dir() -> Option<PathBuf> {
-    user_dir("MUSIC").or_else(|| {
-        let dir = home().join("Music");
-        dir.is_dir().then_some(dir)
-    })
-}
-
 /// Модель/имя устройства для списка устройств Яндекса. Пока hostname;
 /// на этапе 0.9 сюда придёт D-Bus DeviceInfo с разрешением DeviceInfo.
 pub fn hostname() -> Option<String> {
@@ -169,31 +151,6 @@ pub fn copy_text(text: &str) -> bool {
     crate::clipboard::set(text)
 }
 
-pub fn share(text: &str) {
-    if copy_text(text) {
-        crate::config::log("ссылка скопирована в буфер обмена");
-    } else {
-        crate::config::log("буфер обмена недоступен: ссылка не скопирована");
-    }
-}
-
-/// В песочнице Sailjail отдельное разрешение на запись в «Музыку» не нужно:
-/// доступ даёт UserDirs/Music из .desktop.
-pub fn storage_permission() -> bool {
-    true
-}
-
-/// Медиатека Авроры индексирует файлы сама; отдельный scan не требуется.
-pub fn scan_file(_path: &std::path::Path) {}
-
-pub fn night_mode() -> bool {
-    false
-}
-
-pub fn status_bar_height() -> Option<f32> {
-    None
-}
-
 pub fn trim_memory() {
     #[cfg(target_env = "gnu")]
     unsafe {
@@ -202,8 +159,4 @@ pub fn trim_memory() {
         }
         malloc_trim(0);
     }
-}
-
-pub fn release_memory() {
-    trim_memory();
 }

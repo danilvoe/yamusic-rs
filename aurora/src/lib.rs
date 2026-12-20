@@ -27,7 +27,6 @@ mod home;
 mod images;
 mod intents;
 mod lyrics;
-#[allow(dead_code)]
 mod media;
 mod mood;
 mod netmsg;
@@ -42,7 +41,6 @@ mod profile;
 mod search;
 mod session;
 mod sleep;
-#[allow(dead_code)]
 mod secret;
 mod sys;
 mod tone;

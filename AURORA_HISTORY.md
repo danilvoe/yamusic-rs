@@ -2243,3 +2243,29 @@ audioresource/keepalive, звук и вход проверены на реаль
   экране; поведение на 5.1.6 при медленной сети (ожидание ограничено 1,2 с).
 - Остатки: follower’ы остановлены, временные файлы удалены; оба устройства на
   `1.2.1-62`, приложение запущено на главной. Откат: `1.2.1-61` в `bin/`.
+
+### Журнал (2026-12-20, чистка артефактов и мёртвого кода)
+
+- Удалены сборочные артефакты вне git: `target/` (11 ГБ), `aurora/target/`
+  (26 ГБ), `aurora/target-cross-{aarch64,armv7hl,x86_64}` (10,3 ГБ),
+  `aurora/.cross`, `aurora/.rpmbuild`, `aurora/.rpmtmp`,
+  `aurora/%{_tmpdir}`; из `aurora/bin/` удалены старые RPM, оставлены
+  `1.2.1-62` и текущие бинарники. Удалён уже влитый worktree
+  `yamusic-rs-merge-1.1.11` и ветка `merge-upstream-1.1.11`.
+- Из `aurora/src` удалён неиспользуемый код и `allow(dead_code)`:
+  вспомогательные функции в `sys.rs`, `media::changed`, `download::busy`,
+  `images::get_cancellable`/`cancel_pending`; в `lib.rs` сняты `allow` с
+  `mod media` и `mod secret`.
+- Из `aurora/Cargo.toml` убраны неиспользуемые напрямую зависимости
+  (`symphonia`, `tungstenite`, `md-5`, `hmac`, `sha2`, `base64`, `image`,
+  `miniz_oxide`); `Cargo.lock` обновлён. В `aurora/.gitignore` добавлен
+  `%{_tmpdir}/`.
+- Проверки (без сборки RPM и без устройства): `cargo check --all-targets
+  --no-default-features --features software`, `cargo clippy --all-targets
+  --no-default-features --features software -- -D warnings`, `cargo test
+  --release --no-default-features --features software --no-fail-fast` —
+  успешно (47 тестов aurora; предупреждения только из `vendor/winit` и
+  deprecated-свойства Slint). Уровень: Compiled + Tested. Корневой
+  workspace не менялся.
+- Остатки: после проверки удалён созданный `aurora/target/`; изменения не
+  закоммичены. Не проверено: сборка RPM, эмулятор/устройство.
