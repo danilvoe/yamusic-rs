@@ -2371,3 +2371,18 @@ audioresource/keepalive, звук и вход проверены на реаль
     плеера, свайпы треков, таймер >60 мин в плеере и тост подписки;
     логика этих путей проверена сборкой, тестами и разбором UI на
     ошибочных состояниях. aarch64/armv7hl RPM не собирались.
+
+### Дополнение (2026-12-24, сборка ARM RPM 1.2.2-64)
+
+- `./build.sh armv7hl`: `ru.lifeteo.yamusicrs-1.2.2-64.armv7hl.rpm`, sha256
+  `5171a8e77f510ebb703b0104c6728050e57a3b9904dd9b68ad97fa613a526cd1`,
+  бинарник `921778dd3e870e594d3fbaf2e93dbd67065eaaed92fd5ddf48d411b42507fabe`;
+  подпись `regular`, `rpm-validator -p regular` без ошибок.
+- `./build.sh aarch64`: `ru.lifeteo.yamusicrs-1.2.2-64.aarch64.rpm`, sha256
+  `b08f5298256f8e341f5a29e766a0727e2c54b785da4349d919f41acbc7b76209`,
+  бинарник `d3aeccffb94f285cb428cf101da322bd6232d728945ee6e1eb0ea8b3740efbd9`;
+  подпись `regular`, `rpm-validator -p regular` без ошибок.
+- Оба пакета лежат в `aurora/bin/{armv7hl,aarch64}/`; на устройстве не
+  устанавливались. Предупреждение `brp-strip` о формате ARM при упаковке
+  не влияет на результат: бинарники уже stripped, пакеты подписаны и
+  прошли валидатор.
