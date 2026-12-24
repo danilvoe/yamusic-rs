@@ -75,13 +75,27 @@ pub fn open_track(ui: &App, track: Track) {
     });
     ui.set_playlist_picker_open(false);
     ui.set_track_menu_title(track.title.clone().into());
-    ui.set_track_menu_subtitle(track.artists.clone().into());
+    ui.set_track_menu_subtitle(crate::track_artists(&track).into());
     ui.set_track_menu_liked(liked);
     // Сразу показываем состояние: скачан ли трек и не качается ли он сейчас.
     ui.set_track_menu_download_label(download_label(&track.id).into());
     ui.set_track_menu_has_artist(track.artist_list.first().is_some_and(|a| !a.id.is_empty()));
     ui.set_track_menu_has_album(track.album_id.as_deref().is_some_and(|id| !id.is_empty()));
     ui.set_track_menu_open(true);
+}
+
+/// Открыть выбор плейлиста для текущего трека прямо из плеера.
+pub fn open_current() {
+    let snap = ST.with(|s| {
+        let mut slot = s.borrow_mut();
+        let st = slot.as_mut()?;
+        let track = st.player.state().track?;
+        st.track = Some(track);
+        Some(st.ui.clone())
+    });
+    let Some(ui) = snap.and_then(|w| w.upgrade()) else { return };
+    ui.set_track_menu_open(false);
+    open_playlists(&ui);
 }
 
 /// Открыть шторку для трека из очереди «Далее».
@@ -129,6 +143,7 @@ pub fn action(id: &str) {
             crate::show_toast(&ui, "Добавлено в конец очереди");
         }
         "download" => {
+            crate::warn_no_plus(&ui, &player.state());
             if crate::offline::has(&track.id) {
                 crate::show_toast(&ui, "Трек уже скачан");
             } else if crate::download::is_downloading(&track.id) {

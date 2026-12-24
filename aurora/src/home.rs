@@ -603,7 +603,7 @@ fn build_feed(sections: &[Section], px: u32) -> (Vec<HomeRow>, Vec<Option<Action
             rows.push(HomeRow {
                 heading: false,
                 title: track.title.clone().into(),
-                subtitle: track.artists.clone().into(),
+                subtitle: crate::track_artists(track).into(),
                 cover: Image::default(),
                 explicit: track.explicit,
                 menuable: true,

@@ -28,6 +28,8 @@ pub enum Shelf {
     Vibe,
     /// «Тайник»: забытые лайки из коллекции.
     Stash,
+    /// «Новые выпуски» с полки книг и подкастов.
+    NewEpisodes,
 }
 
 impl Shelf {
@@ -35,7 +37,7 @@ impl Shelf {
         match self {
             Self::Books => Some(0),
             Self::Podcasts => Some(1),
-            Self::Liked | Self::Vibe | Self::Stash => None,
+            Self::Liked | Self::Vibe | Self::Stash | Self::NewEpisodes => None,
         }
     }
 
@@ -46,6 +48,7 @@ impl Shelf {
             Self::Liked => "Моя полка",
             Self::Vibe => "Моя волна на двоих",
             Self::Stash => "Тайник",
+            Self::NewEpisodes => "Новые выпуски",
         }
     }
 
@@ -65,6 +68,7 @@ impl Shelf {
             "shelf" | "shelf:my" | "bookshelf" => Some(Self::Liked),
             "vibe" | "vibe:rooms" => Some(Self::Vibe),
             "stash" | "stash:tracks" => Some(Self::Stash),
+            "new-episodes" | "shelf:new-episodes" => Some(Self::NewEpisodes),
             _ => None,
         }
     }
@@ -91,13 +95,10 @@ fn is_bookshelf_url(target: &str) -> bool {
 /// Цели, для которых у порта пока нет своего экрана: открываем страницу в
 /// браузере, как до merge, когда такие ссылки приходили как `url:`.
 pub(crate) fn web_page(target: &str) -> Option<String> {
-    match target {
-        "new-episodes" => Some("https://music.yandex.ru/non-music/bookshelf/new-episodes".into()),
-        target => target
-            .strip_prefix("nm-category:")
-            .filter(|id| !id.is_empty() && !id.contains('/'))
-            .map(|id| format!("https://music.yandex.ru/non-music/category/{id}/albums")),
-    }
+    target
+        .strip_prefix("nm-category:")
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+        .map(|id| format!("https://music.yandex.ru/non-music/category/{id}/albums"))
 }
 
 /// Цель карточки-трека `track:<id>[:<альбом>]` → `(id, альбом)`. Альбом пустой,
@@ -537,7 +538,7 @@ fn liked_cards(cards: Vec<api::Card>, shelf: Shelf) -> Vec<LCard> {
         Shelf::Books => &["audiobook"],
         Shelf::Podcasts => &["podcast"],
         Shelf::Liked => &["audiobook", "podcast"],
-        Shelf::Vibe | Shelf::Stash => &[],
+        Shelf::Vibe | Shelf::Stash | Shelf::NewEpisodes => &[],
     };
     cards
         .into_iter()
@@ -600,6 +601,12 @@ fn load(api: &Api, shelf: Shelf, uid: String) -> Result<Vec<Section>, String> {
         let collection = api.collection(&uid, 10).map_err(|e| format!("Не удалось загрузить тайник: {e}"))?;
         let tracks = collection.stash.as_ref().map(|b| b.tracks.clone()).unwrap_or_default();
         return Ok(vec![Section { title: "Тайник".into(), tracks, cards: Vec::new() }]);
+    }
+    // «Новые выпуски»: список выпусков из `/non-music/new-episodes`.
+    if shelf == Shelf::NewEpisodes {
+        let (title, tracks) = api.new_episodes().map_err(|e| format!("Не удалось загрузить новые выпуски: {e}"))?;
+        let title = if title.trim().is_empty() { shelf.title().to_string() } else { title };
+        return Ok(vec![Section { title, tracks, cards: Vec::new() }]);
     }
     // «Моя полка»: разбиение на «Недавно прослушано» и «Любимое» отдаёт
     // ванильный `Api::bookshelf`, своей выборки любимых альбомов не нужно.
@@ -771,7 +778,7 @@ fn build_feed(sections: &[Section], px: u32) -> (Vec<HomeRow>, Vec<Option<Action
             rows.push(HomeRow {
                 heading: false,
                 title: track.title.clone().into(),
-                subtitle: track.artists.clone().into(),
+                subtitle: crate::track_artists(track).into(),
                 cover: Image::default(),
                 explicit: track.explicit,
                 menuable: true,
@@ -895,6 +902,8 @@ mod tests {
         assert_eq!(Shelf::from_target("shelf:my"), Some(Shelf::Liked));
         assert_eq!(Shelf::from_target("bookshelf"), Some(Shelf::Liked));
         assert_eq!(Shelf::from_target("shelf"), Some(Shelf::Liked));
+        assert_eq!(Shelf::from_target("shelf:new-episodes"), Some(Shelf::NewEpisodes));
+        assert_eq!(Shelf::from_target("new-episodes"), Some(Shelf::NewEpisodes));
         assert_eq!(Shelf::from_target("album:1"), None);
         assert_eq!(Shelf::from_target(""), None);
     }
@@ -920,10 +929,7 @@ mod tests {
 
     #[test]
     fn unsupported_web_targets_open_in_browser() {
-        assert_eq!(
-            web_page("new-episodes").as_deref(),
-            Some("https://music.yandex.ru/non-music/bookshelf/new-episodes")
-        );
+        assert_eq!(web_page("new-episodes"), None);
         assert_eq!(
             web_page("nm-category:comedy_funny_talks").as_deref(),
             Some("https://music.yandex.ru/non-music/category/comedy_funny_talks/albums")

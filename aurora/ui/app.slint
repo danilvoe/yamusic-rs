@@ -69,6 +69,13 @@ export struct PlaylistRow {
     has: bool,
 }
 
+/// Устройство из Ynison в панели выбора.
+export struct DeviceRow {
+    title: string,
+    subtitle: string,
+    active: bool,
+}
+
 /// Текст, который можно выделить и скопировать (vendored Slint 1.19.1).
 /// На устройстве копирование работает с аппаратной клавиатурой (Ctrl+C).
 component SelectableText inherits StyledText {
@@ -209,6 +216,12 @@ export global Now {
     in-out property <color> mood-color-2: #00000000;
     in-out property <color> mood-color-3: #00000000;
     in-out property <image> mood-blob;
+    // Выбор устройства воспроизведения через Ynison.
+    in-out property <[DeviceRow]> devices;
+    in-out property <bool> devices-loading: false;
+    in-out property <string> devices-hint: "";
+    in-out property <bool> remote-device-active: false;
+    in-out property <bool> devices-open: false;
 
     callback play-pause();
     callback queue-menu(int);
@@ -230,6 +243,79 @@ export global Now {
     callback open-about();
     callback close-about();
     callback retry-about();
+    callback load-devices();
+    callback select-device(int);
+    callback pick-playlists();
+}
+
+/// Иконка «Слушать на устройстве».
+component DeviceIcon inherits Path {
+    in property <color> tint: Theme.text;
+    width: 24px;
+    height: 24px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    commands: "M11 16H5.5A1.5 1.5 0 0 1 4 14.5v-9A1.5 1.5 0 0 1 5.5 4h12A1.5 1.5 0 0 1 19 5.5V8 M4 20h7 M14 12.5c0-1 1.6-1.6 3.5-1.6s3.5.6 3.5 1.6v6.5c0 1-1.6 1.6-3.5 1.6S14 20 14 19z M14 12.5c0 1 1.6 1.6 3.5 1.6s3.5-.6 3.5-1.6";
+}
+
+/// Строка выбора устройства в панели плеера.
+component DeviceItem inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> active;
+    callback clicked();
+
+    height: 64px;
+    background: item-ta.pressed ? Theme.pressed : transparent;
+    DeviceIcon {
+        x: 12px;
+        y: 20px;
+        width: 24px;
+        height: 24px;
+        tint: Theme.sub;
+    }
+    Text {
+        x: 48px;
+        y: 10px;
+        width: max(0px, parent.width - 96px);
+        height: 24px;
+        text: root.title;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 48px;
+        y: 34px;
+        width: max(0px, parent.width - 96px);
+        height: 20px;
+        text: root.subtitle;
+        color: Theme.sub;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.active: Text {
+        x: parent.width - 42px;
+        y: 16px;
+        width: 30px;
+        height: 30px;
+        text: "✓";
+        color: Theme.accent;
+        font-size: 20px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    item-ta := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
 }
 
 component Card inherits Rectangle {
@@ -1262,13 +1348,18 @@ component CollectionPage inherits Rectangle {
 
 component SearchPage inherits Rectangle {
     in-out property <string> query;
-    in property <[Row]> rows;
+    in property <[HomeRow]> rows;
     in property <bool> loading;
     in property <bool> done;
     in property <string> error;
     callback submit(string);
-    callback play(int);
+    callback activate(int);
     callback menu(int);
+    callback query-edited(string);
+    callback clear-history();
+    callback shown();
+
+    init => { root.shown(); }
 
     VerticalLayout {
         padding-left: 18px;
@@ -1294,17 +1385,23 @@ component SearchPage inherits Rectangle {
                 height: 46px;
                 border-radius: 23px;
                 background: Theme.card2;
-                if root.query == "" : Text {
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { query-input.focus(); }
+                }
+                if root.query == "" && query-input.preedit-text == "" : Text {
                     x: 16px;
                     y: 10px;
                     width: parent.width - 32px;
                     height: 26px;
-                    text: "Трек, артист, альбом";
+                    text: "Трек, артист, альбом, подкаст";
                     color: Theme.muted;
                     font-size: 15px;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
-                TextInput {
+                query-input := TextInput {
                     x: 16px;
                     y: 10px;
                     width: parent.width - 32px;
@@ -1313,6 +1410,12 @@ component SearchPage inherits Rectangle {
                     color: Theme.text;
                     font-size: 15px;
                     single-line: true;
+                    init => {
+                        if root.query == "" {
+                            self.focus();
+                        }
+                    }
+                    edited => { root.query-edited(self.text); }
                     accepted => { root.submit(root.query); }
                 }
             }
@@ -1335,13 +1438,49 @@ component SearchPage inherits Rectangle {
             }
         }
 
+        if root.query == "" && root.rows.length > 0: HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            Text {
+                text: "История поиска";
+                color: Theme.sub;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 96px;
+                height: 30px;
+                border-radius: 15px;
+                background: clear-history-ta.pressed ? Theme.pressed : Theme.card2;
+                Text {
+                    text: "Очистить";
+                    color: Theme.text;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                clear-history-ta := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { root.clear-history(); }
+                }
+            }
+        }
+
         Text {
             visible: root.loading || root.error != "" || root.rows.length == 0;
             text: root.loading
-                ? "Ищем…"
+                ? (root.query == "" ? "Загружаем историю…" : "Ищем…")
                 : root.error != ""
                     ? root.error
-                    : root.done ? "Ничего не найдено" : "Введите название трека или исполнителя.";
+                    : root.done
+                        ? "Ничего не найдено"
+                        : root.query == ""
+                            ? "Введите название трека, артиста, альбома или подкаста."
+                            : "Нажмите «Найти» или Enter.";
             color: root.error != "" ? #ff8a80 : Theme.sub;
             font-size: 13px;
             wrap: word-wrap;
@@ -1351,13 +1490,12 @@ component SearchPage inherits Rectangle {
             vertical-stretch: 1;
             content-width: self.width;
             content-height: max(self.height, root.rows.length * 64px);
-            for row[i] in root.rows: TrackRow {
+            for row[i] in root.rows: HomeFeedRow {
                 width: parent.width;
                 y: i * 64px;
                 item: row;
-                menuable: true;
+                activate => { root.activate(i); }
                 menu => { root.menu(i); }
-                clicked => { root.play(i); }
             }
         }
     }
@@ -2565,14 +2703,28 @@ component MiniPlayer inherits Rectangle {
         }
     }
 
-    // Тап по левой части плашки открывает полноэкранный плеер; кнопки справа
-    // остаются отдельными. `x` задан явно: без него Slint центрирует элемент,
-    // и невидимая плашка заезжает на кнопку play/pause.
-    TouchArea {
+    // Тап по левой части плашки открывает полноэкранный плеер, свайп вбок
+    // переключает трек; кнопки справа остаются отдельными. `x` задан явно:
+    // без него Slint центрирует элемент, и невидимая плашка заезжает на
+    // кнопку play/pause.
+    swipe-ta := TouchArea {
         x: 0;
         width: parent.width - 104px;
         height: parent.height;
-        clicked => { root.open(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
+                if self.mouse-x - self.pressed-x < -56px {
+                    Now.next();
+                } else if self.mouse-x - self.pressed-x > 56px {
+                    Now.prev();
+                }
+            }
+        }
+        clicked => {
+            if abs(self.mouse-x - self.pressed-x) <= 56px {
+                root.open();
+            }
+        }
     }
 
     Rectangle {
@@ -2831,6 +2983,8 @@ component PlayerOverlay inherits Rectangle {
                             Now.close-about();
                         } else if Now.lyrics-open {
                             Now.lyrics-open = false;
+                        } else if Now.devices-open {
+                            Now.devices-open = false;
                         } else if Now.timer-open {
                             Now.timer-open = false;
                         } else if Now.queue-open {
@@ -2851,6 +3005,29 @@ component PlayerOverlay inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            Rectangle {
+                x: parent.width - 92px;
+                y: 2px;
+                width: 44px;
+                height: 40px;
+                border-radius: 20px;
+                background: Now.devices-open
+                    ? Theme.pressed
+                    : (dev-ta.pressed ? Theme.pressed : Theme.card);
+                DeviceIcon {
+                    x: 10px;
+                    y: 8px;
+                    width: 24px;
+                    height: 24px;
+                    tint: Theme.text;
+                }
+                dev-ta := TouchArea {
+                    clicked => {
+                        Now.devices-open = true;
+                        Now.load-devices();
+                    }
+                }
             }
             Rectangle {
                 x: parent.width - 44px;
@@ -2879,26 +3056,57 @@ component PlayerOverlay inherits Rectangle {
             height: root.cover-size;
             background: transparent;
 
-            Rectangle {
+            flip := SwipeGestureHandler {
                 x: (parent.width - root.cover-size) / 2;
+                y: 0;
                 width: root.cover-size;
                 height: root.cover-size;
-                border-radius: 18px;
-                background: Theme.card;
-                clip: true;
-
-                Text {
-                    text: "♪";
-                    color: Theme.muted;
-                    font-size: 96px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                handle-swipe-left: true;
+                handle-swipe-right: true;
+                property <length> shift: self.swiping ? self.current-position.x - self.pressed-position.x : 0px;
+                swiped => {
+                    if self.current-position.x - self.pressed-position.x < -56px {
+                        Now.next();
+                    } else if self.current-position.x - self.pressed-position.x > 56px {
+                        Now.prev();
+                    }
                 }
-                Image {
+                Rectangle {
+                    x: flip.shift;
+                    animate x { duration: flip.swiping ? 0ms : 200ms; }
                     width: parent.width;
                     height: parent.height;
-                    source: Now.cover-big;
-                    image-fit: cover;
+                    border-radius: 18px;
+                    background: Theme.card;
+                    clip: true;
+
+                    Text {
+                        text: "♪";
+                        color: Theme.muted;
+                        font-size: 96px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: Now.cover-big;
+                        image-fit: cover;
+                    }
+                    TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && !flip.swiping
+                                && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
+                                if self.mouse-x - self.pressed-x < -56px {
+                                    Now.next();
+                                } else if self.mouse-x - self.pressed-x > 56px {
+                                    Now.prev();
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3138,28 +3346,35 @@ component PlayerOverlay inherits Rectangle {
             }
         }
 
-        // Второй ряд: текст песни, таймер сна и участники записи.
+        // Второй ряд: текст песни, таймер сна, плейлист и участники записи.
         HorizontalLayout {
             height: 52px;
             alignment: center;
-            spacing: 14px;
+            spacing: 8px;
 
             ToggleButton {
-                width: 92px;
+                width: 72px;
                 icon: "≡";
                 label: "Текст";
                 active: Now.lyrics-open;
                 clicked => { Now.lyrics-open = true; }
             }
             ToggleButton {
-                width: 92px;
+                width: 72px;
                 icon: "◷";
                 label: Now.timer-on ? Now.timer-left : "Таймер";
                 active: Now.timer-on;
                 clicked => { Now.timer-open = true; }
             }
             ToggleButton {
-                width: 92px;
+                width: 72px;
+                icon: "＋";
+                label: "Плейлист";
+                active: false;
+                clicked => { Now.pick-playlists(); }
+            }
+            ToggleButton {
+                width: 72px;
                 icon: "ⓘ";
                 label: "О треке";
                 active: Now.about-open;
@@ -3415,6 +3630,115 @@ component PlayerOverlay inherits Rectangle {
     }
 
     // Таймер сна: пресеты, режим «после трека» и одна большая кнопка.
+    // Выбор устройства Ynison: этот телефон и другие устройства аккаунта.
+    if Now.devices-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.bg;
+        clip: true;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+        }
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: Chrome.top-inset + 8px;
+            padding-bottom: 20px;
+            spacing: 10px;
+
+            Rectangle {
+                height: 44px;
+                background: transparent;
+
+                Rectangle {
+                    x: 0;
+                    y: 2px;
+                    width: 96px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: devices-back-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "‹  Назад";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    devices-back-ta := TouchArea {
+                        clicked => { Now.devices-open = false; }
+                    }
+                }
+                Text {
+                    x: 104px;
+                    width: parent.width - 104px;
+                    height: parent.height;
+                    text: "Слушать на устройстве";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if Now.devices-loading || (Now.devices.length == 0 && Now.devices-hint != ""): Text {
+                text: Now.devices-loading ? "Ищем устройства…" : Now.devices-hint;
+                color: Theme.sub;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, 64px + Now.devices.length * 65px);
+
+                Rectangle {
+                    width: parent.width;
+                    height: 64px + Now.devices.length * 65px;
+                    border-radius: 16px;
+                    background: Theme.card;
+                    clip: true;
+
+                    VerticalLayout {
+                        DeviceItem {
+                            title: "Этот телефон";
+                            subtitle: "Текущее устройство";
+                            active: !Now.remote-device-active;
+                            clicked => {
+                                Now.devices-open = false;
+                                Now.select-device(-1);
+                            }
+                        }
+                        for dev[i] in Now.devices: VerticalLayout {
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.line;
+                            }
+                            DeviceItem {
+                                title: dev.title;
+                                subtitle: dev.subtitle;
+                                active: dev.active;
+                                clicked => {
+                                    Now.devices-open = false;
+                                    Now.select-device(i);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if Now.timer-open: Rectangle {
         width: parent.width;
         height: parent.height;
@@ -3472,7 +3796,12 @@ component PlayerOverlay inherits Rectangle {
             }
 
             Text {
-                text: Now.timer-on ? "Остановим через " + Now.timer-left : "Выберите время";
+                text: Now.timer-on
+                    ? "Остановим через " + Now.timer-left
+                    : Now.timer-minutes >= 60
+                        ? "Через " + Math.floor(Now.timer-minutes / 60) + " ч "
+                            + (Now.timer-minutes - Math.floor(Now.timer-minutes / 60) * 60) + " мин"
+                        : "Через " + Now.timer-minutes + " мин";
                 color: Now.timer-on ? Theme.accent : Theme.sub;
                 font-size: 15px;
             }
@@ -3524,6 +3853,66 @@ component PlayerOverlay inherits Rectangle {
                     clicked => {
                         Now.timer-minutes = 90;
                         Now.timer-end-of-track = false;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                height: 40px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 76px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: timer-minus-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "−15";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    timer-minus-ta := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        clicked => {
+                            Now.timer-minutes = max(15, Now.timer-minutes - 15);
+                            Now.timer-end-of-track = false;
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    height: 40px;
+                    text: Now.timer-minutes + " мин";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 76px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: timer-plus-ta.pressed ? Theme.pressed : Theme.card;
+                    Text {
+                        text: "+15";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    timer-plus-ta := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        clicked => {
+                            Now.timer-minutes = min(240, Now.timer-minutes + 15);
+                            Now.timer-end-of-track = false;
+                        }
                     }
                 }
             }
@@ -4471,7 +4860,7 @@ export component App inherits Window {
     // Новая сборка из aurorarepos: пусто, пока проверка не нашла обновление.
     in-out property <string> update: "";
     in-out property <string> search-query: "";
-    in-out property <[Row]> search-rows;
+    in-out property <[HomeRow]> search-rows;
     in-out property <bool> search-loading: false;
     in-out property <bool> search-done: false;
     in-out property <string> search-error: "";
@@ -4566,7 +4955,10 @@ export component App inherits Window {
     callback open-vibe();
     callback open-stash();
     callback search-submit(string);
-    callback play-result(int);
+    callback search-activate(int);
+    callback search-edited(string);
+    callback search-shown();
+    callback search-clear-history();
     callback collection-select(int);
     callback collection-open(int);
     callback collection-play(int);
@@ -4688,8 +5080,11 @@ export component App inherits Window {
                     done: root.search-done;
                     error: root.search-error;
                     submit(text) => { root.search-submit(text); }
-                    play(index) => { root.play-result(index); }
+                    activate(index) => { root.search-activate(index); }
                     menu(index) => { root.search-menu(index); }
+                    query-edited(text) => { root.search-edited(text); }
+                    clear-history => { root.search-clear-history(); }
+                    shown => { root.search-shown(); }
                 }
                 if root.logged-in && root.tab == 3: ProfilePage {
                     version: root.version;
@@ -4719,6 +5114,7 @@ export component App inherits Window {
                         Now.timer-open = false;
                         Now.queue-open = false;
                         Now.about-open = false;
+                        Now.devices-open = false;
                         root.shelf-open = false;
                         root.artist-open = false;
                         root.history-open = false;
@@ -4737,6 +5133,8 @@ export component App inherits Window {
                     Now.lyrics-open = false;
                     Now.timer-open = false;
                     Now.queue-open = false;
+                    Now.about-open = false;
+                    Now.devices-open = false;
                     root.player-open = true;
                 }
             }
@@ -4787,6 +5185,7 @@ export component App inherits Window {
                 Now.timer-open = false;
                 Now.queue-open = false;
                 Now.about-open = false;
+                Now.devices-open = false;
                 root.player-open = false;
             }
         }

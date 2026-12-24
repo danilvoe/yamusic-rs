@@ -85,7 +85,7 @@ pub fn open(ui: &App, track: Track) {
     now.set_about_loading(true);
     now.set_about_error("".into());
     now.set_about_title(track.title.clone().into());
-    now.set_about_artists(track.artists.clone().into());
+    now.set_about_artists(crate::track_artists(&track).into());
     now.set_about_album(track.album_title.clone().into());
     now.set_about_rows(ModelRc::default());
 

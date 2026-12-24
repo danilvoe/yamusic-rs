@@ -918,7 +918,7 @@ fn show_tracks(ui: &App, images: &Images, seq: u64, detail: bool, title: &str, t
         .iter()
         .map(|track| Row {
             title: track.title.clone().into(),
-            subtitle: track.artists.clone().into(),
+            subtitle: crate::track_artists(track).into(),
             cover: Image::default(),
             explicit: track.explicit,
             round: false,

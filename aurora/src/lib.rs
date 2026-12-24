@@ -22,6 +22,7 @@ mod clipboard;
 mod collection;
 mod cover;
 mod cover_actions;
+mod devices;
 mod download;
 mod home;
 mod images;
@@ -49,11 +50,11 @@ mod update;
 mod wave_tune;
 
 use config::log;
-use player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
+use player::{Cmd, Player, Repeat, Source, Status};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -62,6 +63,8 @@ slint::include_modules!();
 /// Номер попытки входа: старый поток опроса не должен перебить новый код или
 /// вернуть пользователя в аккаунт после выхода.
 static LOGIN_GEN: AtomicU64 = AtomicU64::new(0);
+/// Тост об отсутствии Яндекс Плюс показывается один раз за сессию.
+static PLUS_WARNED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// Кэш обложек создаётся на UI-потоке: внутри `Images` есть thread-local.
@@ -144,6 +147,15 @@ pub(crate) fn show_toast(ui: &App, text: &str) {
     });
 }
 
+/// Предупредить один раз за сессию, если у аккаунта нет активной подписки
+/// Яндекс Плюс: сервер в этом случае отдаёт рекламные вставки вместо треков.
+pub(crate) fn warn_no_plus(ui: &App, s: &player::Shared) {
+    if s.status == Status::Ready && !s.has_plus && !PLUS_WARNED.swap(true, Ordering::Relaxed) {
+        log("подписка: Яндекс Плюс не активен");
+        show_toast(ui, "Нет активной подписки Яндекс Плюс — сервер отдаёт рекламу вместо треков");
+    }
+}
+
 /// Подложка плеера по настроению трека: три оттенка и размытая арка.
 /// Пересобирается только при смене трека, а не каждые 300 мс.
 fn sync_mood(ui: &App, track: Option<&api::Track>) {
@@ -194,7 +206,7 @@ fn sync_queue(ui: &App, s: &player::Shared) {
         .iter()
         .map(|track| Row {
             title: track.title.clone().into(),
-            subtitle: track.artists.clone().into(),
+            subtitle: track_artists(track).into(),
             cover: Image::default(),
             explicit: track.explicit,
             round: false,
@@ -228,6 +240,15 @@ fn sync_queue(ui: &App, s: &player::Shared) {
 /// Перенести состояние общего плеера в Slint: заголовок, обложку, прогресс,
 /// статус подключения и источник.
 /// Подкаст, аудиокнига или сказка: у такого трека полезна перемотка на 15/30 с.
+/// Подпись исполнителей трека; если сервер их не прислал — название альбома.
+pub(crate) fn track_artists(t: &api::Track) -> String {
+    if t.artists.is_empty() {
+        t.album_title.clone()
+    } else {
+        t.artists.clone()
+    }
+}
+
 fn is_spoken(t: &api::Track) -> bool {
     matches!(t.kind.as_str(), "podcast-episode" | "podcast" | "audiobook" | "fairy-tale")
 }
@@ -293,6 +314,9 @@ fn sync_now(ui: &App, player: &Player) {
         },
     };
     now.set_status(status.into());
+    if s.playing {
+        warn_no_plus(ui, &s);
+    }
     now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
     // Кнопка «⇩» показывает, качается ли текущий трек и лежит ли он в кэше.
     let (downloading, downloaded) = match &s.track {
@@ -315,12 +339,13 @@ fn sync_now(ui: &App, player: &Player) {
     match &s.track {
         Some(track) => {
             now.set_title(track.title.clone().into());
-            now.set_artists(track.artists.clone().into());
+            now.set_artists(track_artists(track).into());
             now.set_version(track.version.clone().into());
             now.set_artist_id(
                 track
                     .artist_list
-                    .first()
+                    .iter()
+                    .find(|a| !a.id.is_empty())
                     .map(|a| a.id.clone())
                     .unwrap_or_default()
                     .into(),
@@ -442,6 +467,8 @@ fn leave_account(ui: &App, player: &Player, sleep_timer: &Rc<RefCell<sleep::Slee
     BLOBS.with(|blobs| blobs.borrow_mut().clear());
     ui.global::<Now>().set_wave_starting(false);
     reset_wave_start();
+    PLUS_WARNED.store(false, Ordering::Relaxed);
+    devices::clear();
     ui.set_history_open(false);
     ui.set_playlists_open(false);
     ui.set_downloads_open(false);
@@ -510,6 +537,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
     // Плеер нужен коллекции и главной в UI-колбэке после входа: клонируем до `move`.
     let collection_player = player.clone();
     let home_player = player.clone();
+    let search_player = player.clone();
     std::thread::Builder::new()
         .name("login".into())
         .spawn(move || {
@@ -569,7 +597,7 @@ fn start_login(ui: &App, player: Player, notice: &str) {
                                 set_current_api(Some(api.clone()));
                                 let images = IMAGES.with(|i| i.clone());
                                 lyrics::start(&ui, api.clone());
-                                search::start(&ui, api.clone(), images.clone());
+                                search::start(&ui, api.clone(), images.clone(), search_player.clone());
                                 nonmusic::start(&ui, api.clone(), images.clone(), home_player.clone());
                                 pins::start(&ui, api.clone(), images.clone(), home_player.clone());
                                 home::start(&ui, api.clone(), images.clone(), home_player);
@@ -658,6 +686,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     perf::mark("плеер и медиа");
     // Шторка действий с треком нужна везде, где есть строки треков.
     track_menu::start(&ui, player.clone(), IMAGES.with(|i| i.clone()));
+    // Выбор устройства воспроизведения через Ynison.
+    devices::start(&ui, player.clone());
     // Таймер сна: остаток считается в общем тике 300 мс.
     let sleep_timer = Rc::new(RefCell::new(sleep::SleepTimer::default()));
     // Режим «по времени» переживает перезапуск; истёкший файл удаляется.
@@ -695,7 +725,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         set_current_api(Some(api.clone()));
         let images = IMAGES.with(|i| i.clone());
         lyrics::start(&ui, api.clone());
-        search::start(&ui, api.clone(), images.clone());
+        search::start(&ui, api.clone(), images.clone(), player.clone());
         nonmusic::start(&ui, api.clone(), images.clone(), player.clone());
         pins::start(&ui, api.clone(), images.clone(), player.clone());
         home::start(&ui, api.clone(), images.clone(), player.clone());
@@ -841,7 +871,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 sleep::SleepTimer { at: None, after_track: Some(id) }
             } else {
                 sleep::SleepTimer {
-                    at: Some(Instant::now() + Duration::from_secs(minutes.max(1) as u64 * 60)),
+                    at: Some(Instant::now() + Duration::from_secs(minutes.clamp(1, 240) as u64 * 60)),
                     after_track: None,
                 }
             };
@@ -849,7 +879,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // Сохраняем только режим «по времени»; «после трека» после
             // перезапуска не восстановить, поэтому `save` удалит файл.
             sleep::save(&sleep_timer);
-            log(format!("таймер сна: {} мин, после трека={end_of_track}", minutes.max(1)));
+            log(format!("таймер сна: {} мин, после трека={end_of_track}", minutes.clamp(1, 240)));
         });
     }
 
@@ -1020,30 +1050,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_open_stash(nonmusic::open_stash);
 
     ui.on_search_submit(|text| search::submit(text.to_string()));
-
-    {
-        let player = player.clone();
-        ui.on_play_result(move |index| {
-            let tracks = search::tracks();
-            let start = index.max(0) as usize;
-            if start >= tracks.len() {
-                return;
-            }
-            if player.state().status != Status::Ready {
-                log("поиск: аккаунт ещё не готов");
-                return;
-            }
-            log(format!("поиск: играем «{}»", tracks[start].title));
-            player.send(Cmd::PlayList {
-                source: Source::List { kind: ListKind::Tracks, id: String::new(), title: "Поиск".into() },
-                tracks,
-                start,
-                after: After::Wave(Source::Wave),
-            });
-            // Как и у волны, `PlayList` только наполняет очередь.
-            player.send(Cmd::Resume);
-        });
-    }
+    ui.on_search_activate(search::activate);
+    ui.on_search_edited(|text| search::edited(text.to_string()));
+    ui.on_search_shown(search::shown);
+    ui.on_search_clear_history(search::clear_history);
 
     ui.on_collection_select(collection::segment);
     ui.on_collection_open(collection::open);
@@ -1112,6 +1122,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 show_toast(&ui, "Сейчас ничего не играет");
                 return;
             };
+            warn_no_plus(&ui, &player.state());
             if offline::has(&track.id) {
                 show_toast(&ui, "Трек уже скачан");
                 return;
@@ -1142,6 +1153,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
     ui.global::<Now>().on_close_about(about::close);
     ui.global::<Now>().on_retry_about(about::retry);
+    ui.global::<Now>().on_load_devices(devices::load);
+    ui.global::<Now>().on_select_device(devices::select);
+    ui.global::<Now>().on_pick_playlists(track_menu::open_current);
 
     {
         let weak = ui.as_weak();

@@ -501,7 +501,7 @@ fn apply(seq: u64, id: String, res: crate::api::Res<ArtistFull>, liked: bool) {
         .take(TRACK_ROWS)
         .map(|t| Row {
             title: t.title.clone().into(),
-            subtitle: t.artists.clone().into(),
+            subtitle: crate::track_artists(t).into(),
             cover: Image::default(),
             explicit: t.explicit,
             round: false,
@@ -787,7 +787,7 @@ fn show_tracks_all(ui: &App, images: &Images, seq: u64, id: &str, tracks: Vec<Tr
         .iter()
         .map(|t| Row {
             title: t.title.clone().into(),
-            subtitle: t.artists.clone().into(),
+            subtitle: crate::track_artists(t).into(),
             cover: Image::default(),
             explicit: t.explicit,
             round: false,
