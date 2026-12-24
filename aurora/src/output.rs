@@ -144,6 +144,18 @@ pub fn open() -> Result<Output, rodio::StreamError> {
     })))
 }
 
+/// Перевод f32 в i16 с той же кривой выше −1 дБ, что в общем ядре (#305):
+/// выброс синхронизации не упирается в край шкалы, а закругляется к нему.
+fn hold_peak(sample: f32) -> f32 {
+    const KNEE: f32 = 0.8912509;
+    let magnitude = sample.abs();
+    if magnitude <= KNEE {
+        return sample;
+    }
+    let rise = (1.0 - KNEE) * ((magnitude - KNEE) / (1.0 - KNEE)).tanh();
+    (KNEE + rise).copysign(sample)
+}
+
 /// Писать микшер в PulseAudio, пока выход не закроют или поток не сломается.
 fn run(pulse: Pulse, mut mixer: DynamicMixer<f32>, broken: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
     let name = CString::new(env!("APP_NAME")).unwrap_or_default();
@@ -172,7 +184,7 @@ fn run(pulse: Pulse, mut mixer: DynamicMixer<f32>, broken: Arc<AtomicBool>, stop
     let mut buf = vec![0i16; FRAMES * CHANNELS as usize];
     while !stop.load(Ordering::Relaxed) {
         for sample in buf.iter_mut() {
-            *sample = (mixer.next().unwrap_or(0.0).clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            *sample = (hold_peak(mixer.next().unwrap_or(0.0)) * i16::MAX as f32) as i16;
         }
         let written = unsafe {
             (pulse.write)(simple, buf.as_ptr() as *const c_void, std::mem::size_of_val(&buf[..]), &mut error)

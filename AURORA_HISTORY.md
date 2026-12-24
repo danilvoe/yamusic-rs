@@ -2269,3 +2269,50 @@ audioresource/keepalive, звук и вход проверены на реаль
   workspace не менялся.
 - Остатки: после проверки удалён созданный `aurora/target/`; изменения не
   закоммичены. Не проверено: сборка RPM, эмулятор/устройство.
+
+### Журнал (2026-12-24, merge upstream 1.2.2)
+
+- `upstream/main` — `9f3ae6f` (`v1.2.2`), 23 коммита после `324e8cd`
+  (`v1.2.1`). Тег `v1.2.2` получен через `git fetch upstream --tags`, merge
+  выполнен в `aurora`. Конфликты: `crates/core/src/audio/output.rs` и
+  `crates/core/src/player/engine/loading.rs`.
+- `audio/output.rs`: сохранены `Transport`, `CpalTransport`,
+  `from_transport`, `set_default_output`/`open_default` и фича `cpal`;
+  добавлен тестовый транспорт для `Output::for_test()`, сохранён новый
+  `hold_peak` из 1.2.2. Cpal-зависимые тесты и `our_playback_streams`
+  закрыты `#[cfg(feature = "cpal")]`, чтобы ядро собиралось и тестировалось
+  без ALSA. `pause_releases_the_playback_stream` в `engine/tests.rs` также
+  закрыт фичей `cpal`.
+- `engine/loading.rs`: объединены пауза/освобождение выхода из 1.2.2 с
+  локальными правками Авроры — офлайн-файл в `load_track` и длительность из
+  декодера в `play_loaded`.
+- `aurora/src/output.rs`: закругление пика выше −1 дБ по кривой из ядра
+  перенесено в PulseAudio-транспорт (в 1.2.2 исправление было только в
+  cpal-пути); `aurora/Cargo.lock` обновлён на `yamusic-core 1.2.2`.
+- Из ядра автоматически взяты новые возможности 1.2.2: синхронизация
+  воспроизведения/очереди и передача устройства через Ynison, обрыв
+  длинных загрузок, `queue_index`/порядок перемешивания, новые поля API
+  (`SearchHistoryEntry`, `Playlist.private`, `Batch.seeds`) и правки плеера.
+  Мобильные и десктопные изменения UI 1.2.2 (выбор устройства, «Моя полка»,
+  таймер >60 мин, шторки/меню, системный трей/рамка) в этой задаче не
+  переносились.
+- Проверки (уровень Compiled + Tested, без RPM/эмулятора/устройства):
+  - `aurora/`: `cargo check --all-targets --no-default-features --features
+    software`, `cargo clippy --all-targets --no-default-features --features
+    software -- -D warnings`, `cargo test --release --no-default-features
+    --features software --no-fail-fast` — успешно, 47 тестов, 0 падений.
+    Предупреждения только из `vendor/winit` и deprecated-свойства Slint.
+  - корень: `LIBCLANG_PATH=<AuroraOS>/lib/Qt/lib cargo check --all-targets`
+    — успешно (без `LIBCLANG_PATH` bindgen падает «Unable to find
+    libclang»); `cargo test -p yamusic-core --no-fail-fast` — 110 passed,
+    3 failed, 2 ignored; `cargo test -p yamusic-core --no-default-features
+    --no-fail-fast` — 106 passed, 3 failed, 2 ignored.
+  - Падения — три новых таймаутных теста ядра:
+    `api::client::tests::open_from_keeps_streaming_past_timeout`,
+    `api::client::tests::open_from_times_out_when_stream_stalls` и
+    `api::ynison::session::tests::socket_handles_play_seek_volume_ping_and_final_pause_on_one_connection`.
+    На этом хосте loopback RTT ~40–60 мс, а тесты рассчитаны на 150/50 мс;
+    файлы тестов не менялись форком. Остальные 110/106 тестов прошли.
+- Остатки: изменения закоммичены merge-коммитом; RPM не собирался,
+  устройство не использовалось, ключи не трогались. Не проверено: сборка
+  RPM, эмулятор, устройство, реальный Ynison/звук и перенос UI 1.2.2.
